@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="wbsmarthome"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<thing-type id="device">
+		<label>WB Smarthome Device</label>
+		<description>A Whirlingbits device. Its channels are created from the device's own description.</description>
+		<representation-property>id</representation-property>
+
+		<config-description>
+			<parameter name="host" type="text" required="true">
+				<context>network-address</context>
+				<label>Host</label>
+				<description>Host name or IP address of the device.</description>
+			</parameter>
+			<parameter name="port" type="integer" min="1" max="65535">
+				<label>Port</label>
+				<description>HTTP port of the local API.</description>
+				<default>80</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="token" type="text">
+				<context>password</context>
+				<label>Access Token</label>
+				<description>Only needed if the device requires a token.</description>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<channel-type id="switch">
+		<item-type>Switch</item-type>
+		<label>Switch</label>
+	</channel-type>
+
+	<channel-type id="switch-ro">
+		<item-type>Switch</item-type>
+		<label>State</label>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="number">
+		<item-type>Number</item-type>
+		<label>Number</label>
+		<state pattern="%s"/>
+	</channel-type>
+
+	<channel-type id="number-ro">
+		<item-type>Number</item-type>
+		<label>Value</label>
+		<state readOnly="true" pattern="%s"/>
+	</channel-type>
+
+	<channel-type id="string">
+		<item-type>String</item-type>
+		<label>Text</label>
+	</channel-type>
+
+	<channel-type id="string-ro">
+		<item-type>String</item-type>
+		<label>Text Value</label>
+		<state readOnly="true"/>
+	</channel-type>
+
+	<channel-type id="button">
+		<item-type>Switch</item-type>
+		<label>Button</label>
+		<description>Send ON to press the button.</description>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
+	</channel-type>
+
+	<channel-type id="rollershutter">
+		<item-type>Rollershutter</item-type>
+		<label>Cover</label>
+		<category>Blinds</category>
+	</channel-type>
+
+	<channel-type id="dimmer">
+		<item-type>Dimmer</item-type>
+		<label>Light</label>
+		<category>Light</category>
+	</channel-type>
+
+	<channel-type id="color">
+		<item-type>Color</item-type>
+		<label>Color Light</label>
+		<category>ColorLight</category>
+	</channel-type>
+
+	<channel-type id="trigger">
+		<kind>trigger</kind>
+		<label>Event</label>
+		<description>Fires the event type, "trigger" for device triggers, or the tag id for tag scans.</description>
+		<event/>
+	</channel-type>
+
+</thing:thing-descriptions>

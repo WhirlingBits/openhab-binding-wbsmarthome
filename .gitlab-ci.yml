@@ -1,0 +1,14 @@
+# Build with the parent POM of openhab-addons (Maven >= 3.9.6, Java 21) and run the unit tests
+build:
+  image: maven:3.9-eclipse-temurin-21
+  variables:
+    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2"
+  cache:
+    paths: [.m2/]
+  script:
+    - mvn -B package -DskipChecks -Dspotless.check.skip=true
+  artifacts:
+    paths:
+      - target/org.openhab.binding.wbsmarthome-*.jar
+    exclude:
+      - target/*-sources.jar

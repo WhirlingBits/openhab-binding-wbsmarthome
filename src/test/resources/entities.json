@@ -1,0 +1,692 @@
+{
+	"entities":	[{
+			"id":	"rssi",
+			"type":	"sensor",
+			"name":	"Signal strength",
+			"device_class":	"signal_strength",
+			"unit":	"dBm",
+			"state_class":	"measurement",
+			"entity_category":	"diagnostic",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"uptime",
+			"type":	"sensor",
+			"name":	"Uptime",
+			"device_class":	"duration",
+			"unit":	"s",
+			"state_class":	"total_increasing",
+			"entity_category":	"diagnostic",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"free_heap",
+			"type":	"sensor",
+			"name":	"Free heap",
+			"device_class":	"data_size",
+			"unit":	"B",
+			"state_class":	"measurement",
+			"entity_category":	"diagnostic",
+			"disabled_by_default":	true,
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"ip_address",
+			"type":	"sensor",
+			"name":	"IP address",
+			"entity_category":	"diagnostic",
+			"icon":	"mdi:ip-network",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"reset_reason",
+			"type":	"sensor",
+			"name":	"Reset reason",
+			"entity_category":	"diagnostic",
+			"icon":	"mdi:restart-alert",
+			"disabled_by_default":	true,
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"temp",
+			"type":	"sensor",
+			"name":	"Temperature",
+			"device_class":	"temperature",
+			"unit":	"°C",
+			"state_class":	"measurement",
+			"state":	true,
+			"command":	null,
+			"channels":	[{
+					"name":	"attributes",
+					"state":	true,
+					"command":	null
+				}],
+			"attrs":	{
+				"expire_after":	300,
+				"suggested_display_precision":	1
+			}
+		}, {
+			"id":	"door",
+			"type":	"binary_sensor",
+			"name":	"Door",
+			"device_class":	"door",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"sw1",
+			"type":	"switch",
+			"name":	"Switch",
+			"device_class":	"outlet",
+			"state":	true,
+			"command":	{
+				"kind":	"onoff"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"num1",
+			"type":	"number",
+			"name":	"Number",
+			"unit":	"%",
+			"min":	0,
+			"max":	100,
+			"step":	5,
+			"state":	true,
+			"command":	{
+				"kind":	"number"
+			},
+			"channels":	[],
+			"attrs":	{
+				"mode":	"slider"
+			}
+		}, {
+			"id":	"sel1",
+			"type":	"select",
+			"name":	"Select",
+			"options":	["a", "b", "c"],
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["a", "b", "c"]
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"btn1",
+			"type":	"button",
+			"name":	"Restart",
+			"device_class":	"restart",
+			"entity_category":	"config",
+			"state":	false,
+			"command":	{
+				"kind":	"list",
+				"values":	["PRESS"]
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"fw",
+			"type":	"update",
+			"name":	"Firmware",
+			"device_class":	"firmware",
+			"entity_category":	"diagnostic",
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["INSTALL"]
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"trig1",
+			"type":	"trigger",
+			"name":	"Button 1",
+			"trigger_type":	"button_short_press",
+			"trigger_subtype":	"button_1",
+			"state":	false,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"light1",
+			"type":	"light",
+			"name":	null,
+			"state":	true,
+			"command":	{
+				"kind":	"json"
+			},
+			"channels":	[],
+			"attrs":	{
+				"brightness":	true,
+				"supported_color_modes":	["rgb", "color_temp"],
+				"effect":	true,
+				"effect_list":	["rainbow", "strobe"]
+			}
+		}, {
+			"id":	"cover1",
+			"type":	"cover",
+			"name":	"Shutter",
+			"device_class":	"shutter",
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["OPEN", "CLOSE", "STOP"]
+			},
+			"channels":	[{
+					"name":	"position",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"tilt",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}],
+			"attrs":	{
+			}
+		}, {
+			"id":	"fan1",
+			"type":	"fan",
+			"name":	"Fan",
+			"state":	true,
+			"command":	{
+				"kind":	"onoff"
+			},
+			"channels":	[{
+					"name":	"percentage",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"preset_mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["eco", "sleep"]
+					}
+				}, {
+					"name":	"oscillation",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["oscillate_on", "oscillate_off"]
+					}
+				}, {
+					"name":	"direction",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["forward", "reverse"]
+					}
+				}],
+			"attrs":	{
+				"preset_modes":	["eco", "sleep"]
+			}
+		}, {
+			"id":	"hvac",
+			"type":	"climate",
+			"name":	"Thermostat",
+			"state":	false,
+			"command":	null,
+			"channels":	[{
+					"name":	"mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["off", "heat", "cool", "auto"]
+					}
+				}, {
+					"name":	"temperature",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"temperature_high",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"temperature_low",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"current_temperature",
+					"state":	true,
+					"command":	null
+				}, {
+					"name":	"fan_mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["auto", "low", "medium", "high"]
+					}
+				}, {
+					"name":	"swing_mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["on", "off"]
+					}
+				}, {
+					"name":	"swing_horizontal_mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["on", "off"]
+					}
+				}, {
+					"name":	"preset_mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["away", "eco"]
+					}
+				}, {
+					"name":	"target_humidity",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"current_humidity",
+					"state":	true,
+					"command":	null
+				}, {
+					"name":	"action",
+					"state":	true,
+					"command":	null
+				}, {
+					"name":	"power",
+					"state":	false,
+					"command":	{
+						"kind":	"onoff"
+					}
+				}],
+			"attrs":	{
+				"modes":	["off", "heat", "cool", "auto"],
+				"preset_modes":	["away", "eco"],
+				"min_temp":	5,
+				"max_temp":	30,
+				"temp_step":	0.5,
+				"temperature_unit":	"C"
+			}
+		}, {
+			"id":	"hum1",
+			"type":	"humidifier",
+			"name":	"Humidifier",
+			"device_class":	"humidifier",
+			"state":	true,
+			"command":	{
+				"kind":	"onoff"
+			},
+			"channels":	[{
+					"name":	"target_humidity",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["normal", "sleep"]
+					}
+				}, {
+					"name":	"current_humidity",
+					"state":	true,
+					"command":	null
+				}, {
+					"name":	"action",
+					"state":	true,
+					"command":	null
+				}],
+			"attrs":	{
+				"modes":	["normal", "sleep"]
+			}
+		}, {
+			"id":	"boiler",
+			"type":	"water_heater",
+			"name":	"Boiler",
+			"state":	false,
+			"command":	null,
+			"channels":	[{
+					"name":	"mode",
+					"state":	true,
+					"command":	{
+						"kind":	"list",
+						"values":	["eco", "performance", "off"]
+					}
+				}, {
+					"name":	"temperature",
+					"state":	true,
+					"command":	{
+						"kind":	"number"
+					}
+				}, {
+					"name":	"current_temperature",
+					"state":	true,
+					"command":	null
+				}, {
+					"name":	"power",
+					"state":	false,
+					"command":	{
+						"kind":	"onoff"
+					}
+				}],
+			"attrs":	{
+				"modes":	["eco", "performance", "off"],
+				"max_temp":	75
+			}
+		}, {
+			"id":	"valve1",
+			"type":	"valve",
+			"name":	"Valve",
+			"device_class":	"water",
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["OPEN", "CLOSE", "STOP"]
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"valve2",
+			"type":	"valve",
+			"name":	"Valve with position",
+			"state":	true,
+			"command":	{
+				"kind":	"number"
+			},
+			"channels":	[],
+			"attrs":	{
+				"reports_position":	true
+			}
+		}, {
+			"id":	"lock1",
+			"type":	"lock",
+			"name":	"Lock",
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["LOCK", "UNLOCK", "OPEN"]
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"siren1",
+			"type":	"siren",
+			"name":	"Siren",
+			"state":	true,
+			"command":	{
+				"kind":	"onoff"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"text1",
+			"type":	"text",
+			"name":	"Text",
+			"min":	1,
+			"max":	8,
+			"state":	true,
+			"command":	{
+				"kind":	"text"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"scene1",
+			"type":	"scene",
+			"name":	"Evening",
+			"state":	false,
+			"command":	{
+				"kind":	"list",
+				"values":	["ON"]
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"event1",
+			"type":	"event",
+			"name":	"Remote",
+			"device_class":	"button",
+			"options":	["press", "hold"],
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"alarm1",
+			"type":	"alarm_control_panel",
+			"name":	"Alarm",
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["ARM_HOME", "ARM_AWAY", "ARM_NIGHT", "ARM_VACATION", "ARM_CUSTOM_BYPASS", "DISARM", "TRIGGER"]
+			},
+			"channels":	[],
+			"attrs":	{
+				"supported_features":	["arm_home", "arm_away", "arm_night", "trigger"],
+				"code_arm_required":	false
+			}
+		}, {
+			"id":	"tracker1",
+			"type":	"device_tracker",
+			"name":	"Tracker",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+				"source_type":	"gps"
+			}
+		}, {
+			"id":	"notify1",
+			"type":	"notify",
+			"name":	"Display",
+			"state":	false,
+			"command":	{
+				"kind":	"any"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"vac1",
+			"type":	"vacuum",
+			"name":	"Vacuum",
+			"state":	true,
+			"command":	{
+				"kind":	"list",
+				"values":	["start", "pause", "stop", "return_to_base", "clean_spot", "locate"]
+			},
+			"channels":	[{
+					"name":	"fan_speed",
+					"state":	false,
+					"command":	{
+						"kind":	"list",
+						"values":	["min", "max"]
+					}
+				}, {
+					"name":	"send_command",
+					"state":	false,
+					"command":	{
+						"kind":	"any"
+					}
+				}, {
+					"name":	"clean_segments",
+					"state":	false,
+					"command":	{
+						"kind":	"any"
+					}
+				}],
+			"attrs":	{
+				"supported_features":	["start", "stop", "pause", "return_home", "fan_speed", "send_command", "locate", "clean_spot", "status"],
+				"fan_speed_list":	["min", "max"]
+			}
+		}, {
+			"id":	"mower",
+			"type":	"lawn_mower",
+			"name":	"Mower",
+			"state":	false,
+			"command":	null,
+			"channels":	[{
+					"name":	"activity",
+					"state":	true,
+					"command":	null
+				}, {
+					"name":	"dock",
+					"state":	false,
+					"command":	{
+						"kind":	"any"
+					}
+				}, {
+					"name":	"pause",
+					"state":	false,
+					"command":	{
+						"kind":	"any"
+					}
+				}, {
+					"name":	"start_mowing",
+					"state":	false,
+					"command":	{
+						"kind":	"any"
+					}
+				}, {
+					"name":	"stop",
+					"state":	false,
+					"command":	{
+						"kind":	"any"
+					}
+				}],
+			"attrs":	{
+			}
+		}, {
+			"id":	"date1",
+			"type":	"date",
+			"name":	"Date",
+			"state":	true,
+			"command":	{
+				"kind":	"date"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"time1",
+			"type":	"time",
+			"name":	"Time",
+			"state":	true,
+			"command":	{
+				"kind":	"time"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"dt1",
+			"type":	"datetime",
+			"name":	"Datetime",
+			"state":	true,
+			"command":	{
+				"kind":	"datetime"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"img1",
+			"type":	"image",
+			"name":	"Snapshot",
+			"state":	false,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+				"content_type":	"image/jpeg"
+			}
+		}, {
+			"id":	"img2",
+			"type":	"image_url",
+			"name":	"Cover art",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"cam1",
+			"type":	"camera",
+			"name":	"Camera",
+			"state":	false,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"ir_tx",
+			"type":	"infrared_emitter",
+			"name":	"IR emitter",
+			"state":	false,
+			"command":	{
+				"kind":	"json"
+			},
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"ir_rx",
+			"type":	"infrared_receiver",
+			"name":	"IR receiver",
+			"state":	true,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}, {
+			"id":	"tag1",
+			"type":	"tag",
+			"name":	"Tag scanner",
+			"state":	false,
+			"command":	null,
+			"channels":	[],
+			"attrs":	{
+			}
+		}]
+}
