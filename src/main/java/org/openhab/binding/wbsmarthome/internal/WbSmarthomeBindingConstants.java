@@ -41,6 +41,13 @@ public class WbSmarthomeBindingConstants {
     public static final String PROPERTY_ID = "id";
     public static final String PROPERTY_MAC = "macAddress";
     public static final String PROPERTY_API = "apiVersion";
+    public static final String PROPERTY_SLEEP = "sleepPeriod";
+    public static final String PROPERTY_ENTITIES_HASH = "entitiesHash";
+    public static final String CONFIG_HUB_TOKEN = "hubToken";
+
+    /** Sleeping devices stay ONLINE until 1.5 x period + 30 s after their last wake-up (protocol 13.1) */
+    public static final double SLEEP_GRACE_FACTOR = 1.5;
+    public static final int SLEEP_GRACE_SECONDS = 30;
 
     // Generic channel types, specialised per channel with dynamic state descriptions
     public static final ChannelTypeUID CHANNEL_TYPE_SWITCH = new ChannelTypeUID(BINDING_ID, "switch");

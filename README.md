@@ -18,6 +18,19 @@ discovers them through Home Assistant MQTT discovery.
 Devices are discovered with mDNS (`_wb-smarthome._tcp`). Devices that require a token show
 "(token required)" in the inbox; add the token to the thing configuration after accepting it.
 
+## Battery Powered Devices
+
+Battery devices sleep and connect to openHAB on every wake-up (endpoint `ws://<openHAB>:8080/ws/wbsmarthome`):
+
+1. Wake the device (e.g. press its button) and accept it from the inbox while it is awake. The binding tells the
+   device the address of openHAB and creates a token for it (thing parameter `hubToken`).
+2. While the device sleeps the thing stays ONLINE ("sleeping") with the last values until a wake-up is missed.
+   Commands are queued and delivered at the next wake-up.
+3. The description of the device is stored, so after a restart of openHAB it works without waking the device.
+
+The endpoint uses the WebSocket authentication of openHAB: with the default setting "implicit user role" nothing
+else is needed. If the implicit user role is disabled, create an API token and enter it as `openhabToken`.
+
 ## Thing Configuration
 
 | Name | Type | Description | Default | Required |
@@ -25,6 +38,8 @@ Devices are discovered with mDNS (`_wb-smarthome._tcp`). Devices that require a 
 | `host` | text | Host name or IP address | | yes |
 | `port` | integer | HTTP port of the local API | 80 | no |
 | `token` | text | Access token, if the device requires one | | no |
+| `openhabToken` | text | openHAB API token, only for battery devices when the implicit user role is disabled | | no |
+| `hubToken` | text | Created by the binding for battery devices | | no |
 
 ## Channels
 

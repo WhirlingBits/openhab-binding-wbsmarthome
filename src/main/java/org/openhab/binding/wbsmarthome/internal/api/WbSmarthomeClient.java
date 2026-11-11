@@ -43,16 +43,18 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 /**
- * Connection to one device: JSON-RPC 2.0 over a WebSocket on /rpc (WB Smarthome local API, version 1).
+ * JSON-RPC 2.0 with one device (WB Smarthome local API, protocol 1.1).
  *
- * Uses the HTTP client of the JDK, so the binding does not depend on the Jetty version of openHAB.
+ * The connection is either opened by the binding ({@link #connect()}, JDK HTTP client, so the binding does not
+ * depend on the Jetty version of openHAB) or opened by the device to the hub endpoint of openHAB
+ * ({@link #attach(Link)}, sleeping devices). Requests, responses and notifications are the same on both.
  *
  * @author Whirlingbits - Initial contribution
  */
 @NonNullByDefault
-public class WbSmarthomeClient implements WebSocket.Listener {
+public class WbSmarthomeClient {
 
-    /** Callbacks, called from the WebSocket thread */
+    /** Callbacks, called from the connection's thread: never block in them */
     public interface Listener {
         void onState(String entityId, @Nullable String channel, String value);
 
@@ -60,7 +62,20 @@ public class WbSmarthomeClient implements WebSocket.Listener {
 
         void onDeviceChanged();
 
+        /** NotifyWake of a device that connected to the hub */
+        default void onWake(JsonObject params) {
+        }
+
         void onDisconnected(String reason);
+    }
+
+    /** One WebSocket, whoever opened it */
+    public interface Link {
+        void send(String text) throws IOException;
+
+        void close();
+
+        boolean isOpen();
     }
 
     public static class RpcException extends Exception {
@@ -93,10 +108,9 @@ public class WbSmarthomeClient implements WebSocket.Listener {
     private final ScheduledExecutorService scheduler;
     private final AtomicInteger ids = new AtomicInteger();
     private final Map<Integer, CompletableFuture<JsonElement>> pending = new ConcurrentHashMap<>();
-    private final StringBuilder partial = new StringBuilder();
     private final Object sendLock = new Object();
 
-    private @Nullable WebSocket webSocket;
+    private volatile @Nullable Link link;
     private @Nullable ScheduledFuture<?> pingJob;
     private volatile boolean closing;
 
@@ -114,6 +128,9 @@ public class WbSmarthomeClient implements WebSocket.Listener {
         return token.isEmpty() ? builder : builder.header("Authorization", "Bearer " + token);
     }
 
+    // ------------------------------------------------------------------
+    // Connection opened by the binding
+    // ------------------------------------------------------------------
     /**
      * Checks the token with one POST /rpc (a wrong token gives 401 there, while the WebSocket is just closed),
      * then opens the WebSocket.
@@ -136,12 +153,31 @@ public class WbSmarthomeClient implements WebSocket.Listener {
             builder.header("Authorization", "Bearer " + token);
         }
         URI wsUri = URI.create(baseUri.toString().replaceFirst("^http", "ws") + "/rpc");
+        JdkLink jdk = new JdkLink();
         try {
-            webSocket = builder.buildAsync(wsUri, this).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+            jdk.ws = builder.buildAsync(wsUri, jdk).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
         } catch (ExecutionException | TimeoutException e) {
             throw new IOException("WebSocket " + wsUri + ": " + e.getMessage(), e);
         }
-        pingJob = scheduler.scheduleWithFixedDelay(this::ping, PING_INTERVAL_S, PING_INTERVAL_S, TimeUnit.SECONDS);
+        replaceLink(jdk);
+        pingJob = scheduler.scheduleWithFixedDelay(jdk::ping, PING_INTERVAL_S, PING_INTERVAL_S, TimeUnit.SECONDS);
+    }
+
+    // ------------------------------------------------------------------
+    // Connection opened by the device (hub endpoint)
+    // ------------------------------------------------------------------
+    /** Use a connection the device opened to the hub. Feed its messages to {@link #onMessage(Link, String)}. */
+    public void attach(Link hubLink) {
+        closing = false;
+        replaceLink(hubLink);
+    }
+
+    private void replaceLink(Link newLink) {
+        Link old = link;
+        link = newLink;
+        if (old != null && old != newLink) {
+            old.close();
+        }
     }
 
     public void disconnect() {
@@ -151,25 +187,61 @@ public class WbSmarthomeClient implements WebSocket.Listener {
             job.cancel(true);
             pingJob = null;
         }
-        WebSocket ws = webSocket;
-        webSocket = null;
-        if (ws != null) {
-            ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").exceptionally(e -> null);
-            ws.abort();
+        Link l = link;
+        link = null;
+        if (l != null) {
+            l.close();
         }
         failPending("disconnected");
     }
 
     public boolean isConnected() {
-        WebSocket ws = webSocket;
-        return ws != null && !ws.isInputClosed() && !ws.isOutputClosed();
+        Link l = link;
+        return l != null && l.isOpen();
     }
 
+    /** A text message of {@code from} arrived. */
+    public void onMessage(Link from, String text) {
+        if (from != link) {
+            return;
+        }
+        try {
+            JsonElement json = JsonParser.parseString(text);
+            if (json.isJsonObject()) {
+                dispatch(json.getAsJsonObject());
+            }
+        } catch (JsonParseException | IllegalStateException e) {
+            logger.debug("Invalid message from {}: {}", baseUri, text);
+        } catch (RuntimeException e) {
+            logger.warn("Error handling a message from {}: {}", baseUri, e.getMessage(), e);
+        }
+    }
+
+    /** {@code from} was closed. */
+    public void onClosed(Link from, String reason) {
+        if (from != link) {
+            return;
+        }
+        link = null;
+        ScheduledFuture<?> job = pingJob;
+        if (job != null) {
+            job.cancel(false);
+            pingJob = null;
+        }
+        failPending(reason);
+        if (!closing) {
+            listener.onDisconnected(reason);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Requests
+    // ------------------------------------------------------------------
     /** Sends a request and waits for the result. */
     public JsonElement call(String method, @Nullable JsonObject params)
             throws IOException, RpcException, InterruptedException {
-        WebSocket ws = webSocket;
-        if (ws == null) {
+        Link l = link;
+        if (l == null) {
             throw new IOException("not connected");
         }
         int id = ids.incrementAndGet();
@@ -184,8 +256,7 @@ public class WbSmarthomeClient implements WebSocket.Listener {
         pending.put(id, future);
         try {
             synchronized (sendLock) {
-                // java.net.http.WebSocket does not allow overlapping sends
-                ws.sendText(gson.toJson(request), true).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+                l.send(gson.toJson(request));
             }
             return future.get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
         } catch (ExecutionException e) {
@@ -215,7 +286,7 @@ public class WbSmarthomeClient implements WebSocket.Listener {
         }
     }
 
-    /** Entity.Command. The value is a String, Number, Boolean or JsonObject. */
+    /** Entity.Command. The value is a String, Number, Boolean or JsonElement. */
     public void command(String entityId, @Nullable String channel, Object value)
             throws IOException, RpcException, InterruptedException {
         JsonObject params = new JsonObject();
@@ -235,81 +306,22 @@ public class WbSmarthomeClient implements WebSocket.Listener {
         call("Entity.Command", params);
     }
 
-    private void ping() {
-        WebSocket ws = webSocket;
-        if (ws != null) {
-            synchronized (sendLock) {
-                try {
-                    ws.sendPing(ByteBuffer.allocate(0)).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-                } catch (ExecutionException | TimeoutException e) {
-                    logger.debug("Ping to {} failed: {}", baseUri, e.getMessage());
-                    ws.abort();
-                    closed("ping failed");
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
+    /** Hub.SetConfig: the device connects to {@code server} on every wake-up (protocol section 13.2). */
+    public void setHub(String server, String hubToken, @Nullable String authorization)
+            throws IOException, RpcException, InterruptedException {
+        JsonObject params = new JsonObject();
+        params.addProperty("server", server);
+        params.addProperty("token", hubToken);
+        params.addProperty("enable", true);
+        if (authorization != null) {
+            params.addProperty("authorization", authorization);
         }
+        call("Hub.SetConfig", params);
     }
 
     // ------------------------------------------------------------------
-    // WebSocket.Listener
+    // Messages
     // ------------------------------------------------------------------
-    @Override
-    @NonNullByDefault({})
-    public void onOpen(WebSocket ws) {
-        ws.request(1);
-    }
-
-    @Override
-    @NonNullByDefault({})
-    public @Nullable CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
-        partial.append(data);
-        if (last) {
-            String text = partial.toString();
-            partial.setLength(0);
-            try {
-                JsonElement json = JsonParser.parseString(text);
-                if (json.isJsonObject()) {
-                    dispatch(json.getAsJsonObject());
-                }
-            } catch (JsonParseException | IllegalStateException e) {
-                logger.debug("Invalid message from {}: {}", baseUri, text);
-            } catch (RuntimeException e) {
-                logger.warn("Error handling a message from {}: {}", baseUri, e.getMessage(), e);
-            }
-        }
-        ws.request(1);
-        return null;
-    }
-
-    @Override
-    @NonNullByDefault({})
-    public @Nullable CompletionStage<?> onClose(WebSocket ws, int statusCode, String reason) {
-        closed("closed by the device (" + statusCode + ")");
-        return null;
-    }
-
-    @Override
-    @NonNullByDefault({})
-    public void onError(WebSocket ws, Throwable error) {
-        closed(String.valueOf(error.getMessage()));
-    }
-
-    private void closed(String reason) {
-        boolean wasOpen = webSocket != null;
-        webSocket = null;
-        ScheduledFuture<?> job = pingJob;
-        if (job != null) {
-            job.cancel(false);
-            pingJob = null;
-        }
-        failPending(reason);
-        if (wasOpen && !closing) {
-            listener.onDisconnected(reason);
-        }
-    }
-
     private void failPending(String reason) {
         pending.values().forEach(f -> f.completeExceptionally(new IOException(reason)));
         pending.clear();
@@ -356,6 +368,99 @@ public class WbSmarthomeClient implements WebSocket.Listener {
             }
         } else if ("NotifyDevice".equals(method)) {
             listener.onDeviceChanged();
+        } else if ("NotifyWake".equals(method)) {
+            listener.onWake(params);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // JDK WebSocket (connection opened by the binding)
+    // ------------------------------------------------------------------
+    private class JdkLink implements Link, WebSocket.Listener {
+        @Nullable
+        WebSocket ws;
+        private final StringBuilder partial = new StringBuilder();
+
+        @Override
+        public void send(String text) throws IOException {
+            WebSocket w = ws;
+            if (w == null) {
+                throw new IOException("not connected");
+            }
+            try {
+                // java.net.http.WebSocket does not allow overlapping sends (callers hold sendLock)
+                w.sendText(text, true).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+            } catch (ExecutionException | TimeoutException e) {
+                throw new IOException("send: " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+        }
+
+        @Override
+        public void close() {
+            WebSocket w = ws;
+            if (w != null) {
+                w.sendClose(WebSocket.NORMAL_CLOSURE, "bye").exceptionally(e -> null);
+                w.abort();
+            }
+        }
+
+        @Override
+        public boolean isOpen() {
+            WebSocket w = ws;
+            return w != null && !w.isInputClosed() && !w.isOutputClosed();
+        }
+
+        void ping() {
+            WebSocket w = ws;
+            if (w == null) {
+                return;
+            }
+            synchronized (sendLock) {
+                try {
+                    w.sendPing(ByteBuffer.allocate(0)).get(TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+                } catch (ExecutionException | TimeoutException e) {
+                    logger.debug("Ping to {} failed: {}", baseUri, e.getMessage());
+                    w.abort();
+                    onClosed(this, "ping failed");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        @Override
+        @NonNullByDefault({})
+        public void onOpen(WebSocket webSocket) {
+            webSocket.request(1);
+        }
+
+        @Override
+        @NonNullByDefault({})
+        public @Nullable CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+            partial.append(data);
+            if (last) {
+                String text = partial.toString();
+                partial.setLength(0);
+                onMessage(this, text);
+            }
+            webSocket.request(1);
+            return null;
+        }
+
+        @Override
+        @NonNullByDefault({})
+        public @Nullable CompletionStage<?> onClose(WebSocket webSocket, int statusCode, String reason) {
+            onClosed(this, "closed by the device (" + statusCode + ")");
+            return null;
+        }
+
+        @Override
+        @NonNullByDefault({})
+        public void onError(WebSocket webSocket, Throwable error) {
+            onClosed(this, String.valueOf(error.getMessage()));
         }
     }
 }

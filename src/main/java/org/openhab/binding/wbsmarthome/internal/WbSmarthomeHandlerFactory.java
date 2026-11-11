@@ -18,6 +18,11 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.binding.wbsmarthome.internal.hub.WbSmarthomeHub;
+import org.openhab.core.net.HttpServiceUtil;
+import org.openhab.core.net.NetworkAddressService;
+import org.openhab.core.storage.Storage;
+import org.openhab.core.storage.StorageService;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
@@ -39,10 +44,25 @@ public class WbSmarthomeHandlerFactory extends BaseThingHandlerFactory {
     private static final Set<ThingTypeUID> SUPPORTED_THING_TYPES = Set.of(THING_TYPE_DEVICE);
 
     private final WbSmarthomeStateDescriptionProvider stateDescriptionProvider;
+    private final WbSmarthomeHub hub;
+    private final NetworkAddressService networkAddressService;
+    private final Storage<String> storage;
 
     @Activate
-    public WbSmarthomeHandlerFactory(@Reference WbSmarthomeStateDescriptionProvider stateDescriptionProvider) {
+    public WbSmarthomeHandlerFactory(@Reference WbSmarthomeStateDescriptionProvider stateDescriptionProvider,
+            @Reference WbSmarthomeHub hub, @Reference NetworkAddressService networkAddressService,
+            @Reference StorageService storageService) {
         this.stateDescriptionProvider = stateDescriptionProvider;
+        this.hub = hub;
+        this.networkAddressService = networkAddressService;
+        this.storage = storageService.getStorage("wbsmarthome", String.class.getClassLoader());
+    }
+
+    /** ws:// URL of the hub endpoint in the local network, null if unknown */
+    private @Nullable String hubUrl() {
+        String ip = networkAddressService.getPrimaryIpv4HostAddress();
+        int port = HttpServiceUtil.getHttpServicePort(bundleContext);
+        return ip != null && port > 0 ? WbSmarthomeHub.url(ip, port) : null;
     }
 
     @Override
@@ -53,7 +73,7 @@ public class WbSmarthomeHandlerFactory extends BaseThingHandlerFactory {
     @Override
     protected @Nullable ThingHandler createHandler(Thing thing) {
         if (THING_TYPE_DEVICE.equals(thing.getThingTypeUID())) {
-            return new WbSmarthomeHandler(thing, stateDescriptionProvider);
+            return new WbSmarthomeHandler(thing, stateDescriptionProvider, hub, this::hubUrl, storage);
         }
         return null;
     }

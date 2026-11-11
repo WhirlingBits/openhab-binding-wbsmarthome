@@ -26,6 +26,20 @@
 				<label>Access Token</label>
 				<description>Only needed if the device requires a token.</description>
 			</parameter>
+			<parameter name="openhabToken" type="text">
+				<context>password</context>
+				<label>openHAB API Token</label>
+				<description>Battery powered devices connect to openHAB when they wake up. Only needed if the "implicit
+					user role" of openHAB is disabled: an API token the device sends as Authorization header.</description>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="hubToken" type="text">
+				<context>password</context>
+				<label>Hub Token</label>
+				<description>Created by the binding for battery powered devices. The device authenticates with it when it
+					connects to openHAB.</description>
+				<advanced>true</advanced>
+			</parameter>
 		</config-description>
 	</thing-type>
 

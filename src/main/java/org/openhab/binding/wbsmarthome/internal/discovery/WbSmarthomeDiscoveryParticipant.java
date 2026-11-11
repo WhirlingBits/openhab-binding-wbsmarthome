@@ -29,7 +29,10 @@ import org.openhab.core.config.discovery.mdns.MDNSDiscoveryParticipant;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
+import org.openhab.binding.wbsmarthome.internal.hub.WbSmarthomeHub;
+import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,6 +46,12 @@ import org.slf4j.LoggerFactory;
 public class WbSmarthomeDiscoveryParticipant implements MDNSDiscoveryParticipant {
 
     private final Logger logger = LoggerFactory.getLogger(WbSmarthomeDiscoveryParticipant.class);
+    private final WbSmarthomeHub hub;
+
+    @Activate
+    public WbSmarthomeDiscoveryParticipant(@Reference WbSmarthomeHub hub) {
+        this.hub = hub;
+    }
 
     @Override
     public Set<ThingTypeUID> getSupportedThingTypeUIDs() {
@@ -78,6 +87,9 @@ public class WbSmarthomeDiscoveryParticipant implements MDNSDiscoveryParticipant
         if (addresses.length == 0) {
             return null;
         }
+        // A known device announced itself: it is awake now (sleeping devices without hub connection)
+        hub.wakeHint(uid.getId(), addresses[0].getHostAddress(), service.getPort());
+
         Map<String, Object> properties = new HashMap<>();
         properties.put(CONFIG_HOST, addresses[0].getHostAddress());
         properties.put(CONFIG_PORT, service.getPort());

@@ -24,4 +24,8 @@ public class WbSmarthomeConfiguration {
     public String host = "";
     public int port = 80;
     public String token = "";
+    /** created by the binding for sleeping devices, sent by the device in X-WB-Hub-Token */
+    public String hubToken = "";
+    /** openHAB API token, only needed if the "implicit user role" of openHAB is disabled */
+    public String openhabToken = "";
 }

@@ -42,6 +42,9 @@ public final class WbDtos {
         public String mac = "";
         public int api;
         public @Nullable Boolean auth;
+        /** wake-up period of a sleeping device in seconds, 0: always on */
+        public int sleep;
+        public @Nullable String entities_hash;
     }
 
     /** Accepted values of a command */
