@@ -1,14 +1,71 @@
-# Build with the parent POM of openhab-addons (Maven >= 3.9.6, Java 21) and run the unit tests
+# Build with the parent POM of openhab-addons (Maven >= 3.9.6, Java 21) and run the unit tests.
+#
+# Release (tag v1.1.0): the jar is built as version 1.1.0 and published with addons.json as a GitHub release.
+# openHAB users add the store once (Settings > Add-on Management > JSON 3rd Party Add-on Service > URLs):
+#   https://github.com/WhirlingBits/openhab-binding-wbsmarthome/releases/latest/download/addons.json
+#
+# CI/CD variables: GITHUB_TOKEN (masked, protected; fine-grained token with "Contents: read and write" on the
+# repository), optional GITHUB_REPO. Protect the tags v* so protected variables are available in tag pipelines.
+stages: [build, release]
+
+variables:
+  GITHUB_REPO: WhirlingBits/openhab-binding-wbsmarthome
+
 build:
+  stage: build
   image: maven:3.9-eclipse-temurin-21
   variables:
     MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2"
   cache:
     paths: [.m2/]
   script:
+    # Tag v1.1.0: Bundle-Version 1.1.0 (what openHAB shows); otherwise the version of the pom
+    - if [ -n "${CI_COMMIT_TAG:-}" ]; then mvn -B -q versions:set -DnewVersion="${CI_COMMIT_TAG#v}" -DgenerateBackupPoms=false; fi
     - mvn -B package -DskipChecks -Dspotless.check.skip=true
   artifacts:
     paths:
       - target/org.openhab.binding.wbsmarthome-*.jar
     exclude:
       - target/*-sources.jar
+
+# Mirror of the main branch on GitHub (the store links to it)
+push-to-github:
+  stage: release
+  image: alpine:latest
+  variables:
+    GIT_DEPTH: 0
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $GITHUB_TOKEN
+      when: manual
+      allow_failure: true
+  script:
+    - apk add --no-cache git
+    - git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPO}.git" HEAD:refs/heads/main
+
+release-github:
+  stage: release
+  image: python:3.12-alpine
+  needs: [build]
+  variables:
+    GIT_DEPTH: 0
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d/
+  script:
+    - apk add --no-cache git
+    - |
+      test -n "${GITHUB_TOKEN:-}" || { echo "GITHUB_TOKEN missing (protected variable - protect the tags v*)"; exit 1; }
+    - VERSION="${CI_COMMIT_TAG#v}"
+    - JAR="target/org.openhab.binding.wbsmarthome-${VERSION}.jar"
+    - test -f "$JAR"
+    # The tag (and its commit) must exist on GitHub before the release
+    - git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPO}.git" "refs/tags/${CI_COMMIT_TAG}"
+    - |
+      python3 tools/make_store.py --version "$VERSION" \
+        --jar-url "https://github.com/${GITHUB_REPO}/releases/download/${CI_COMMIT_TAG}/$(basename "$JAR")" \
+        -o addons.json
+      STORE="https://github.com/${GITHUB_REPO}/releases/latest/download/addons.json"
+      python3 tools/github_release.py --repo "$GITHUB_REPO" --tag "$CI_COMMIT_TAG" \
+        --notes "Install: openHAB > Settings > Add-on Management > JSON 3rd Party Add-on Service, URL ${STORE}, then Add-ons > Bindings > WB Smarthome. Update: uninstall and install again (the configuration of the things is kept)." \
+        "$JAR" addons.json
+  artifacts:
+    paths: [addons.json]
