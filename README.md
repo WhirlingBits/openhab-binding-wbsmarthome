@@ -114,6 +114,17 @@ pip install "wb-smarthome[simulator] @ git+https://gitlab.whirlingbits.de/whirli
 wb-smarthome-simulator --mdns --demo 5
 ```
 
+openHAB for trying the binding (host network, HTTP on port 8180, console on 8102):
+
+```bash
+mvn package -DskipTests && cp target/org.openhab.binding.wbsmarthome-5.2.4.jar devenv/addons/
+docker compose -f devenv/docker-compose.yml up -d
+```
+
+Several network interfaces (e.g. Docker bridges): openHAB may pick the wrong one as its address, and the devices
+would get an unreachable hub and firmware address. Set it in *Settings → Network*, or in
+`conf/services/runtime.cfg`: `org.openhab.network:primaryAddress=192.168.30.0/24` (your network).
+
 ## Towards openhab-addons
 
 1. Copy this directory to `bundles/org.openhab.binding.wbsmarthome` of a fork of `openhab/openhab-addons`.

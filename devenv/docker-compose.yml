@@ -1,0 +1,27 @@
+# openHAB for trying the binding with real devices and the simulator.
+#
+#   mvn package && cp target/org.openhab.binding.wbsmarthome-*.jar devenv/addons/
+#   docker compose -f devenv/docker-compose.yml up -d
+#   open http://<this host>:8180  (first start: create an administrator)
+#   console: docker exec -it wb-smarthome-openhab-test /openhab/runtime/bin/client -p habopen
+#
+# Host network: openHAB sees the mDNS announcements of the devices, battery devices reach the hub endpoint
+# /ws/wbsmarthome and download firmware from /wbsmarthome/firmware directly. Ports differ from the defaults so it
+# runs next to other installations.
+services:
+  openhab:
+    container_name: wb-smarthome-openhab-test
+    image: openhab/openhab:5.2.4
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./addons:/openhab/addons
+      - ./conf:/openhab/conf
+      - ./userdata:/openhab/userdata
+    environment:
+      - TZ=Europe/Berlin
+      - USER_ID=${UID:-1000}
+      - GROUP_ID=${GID:-1000}
+      - OPENHAB_HTTP_PORT=8180
+      - OPENHAB_HTTPS_PORT=8543
+      - EXTRA_JAVA_OPTS=-Dorg.apache.karaf.shell.sshPort=8102
