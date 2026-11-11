@@ -15,7 +15,9 @@ package org.openhab.binding.wbsmarthome.internal;
 import static org.openhab.binding.wbsmarthome.internal.WbSmarthomeBindingConstants.*;
 
 import java.io.IOException;
+import java.net.http.HttpClient;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -33,8 +35,11 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.wbsmarthome.internal.ChannelMapper.Kind;
 import org.openhab.binding.wbsmarthome.internal.ChannelMapper.Spec;
 import org.openhab.binding.wbsmarthome.internal.ChannelMapper.Target;
+import org.openhab.binding.wbsmarthome.internal.api.FirmwareManifest;
 import org.openhab.binding.wbsmarthome.internal.api.WbDtos;
 import org.openhab.binding.wbsmarthome.internal.api.WbSmarthomeClient;
+import org.openhab.binding.wbsmarthome.internal.firmware.FirmwareServlet;
+import org.openhab.binding.wbsmarthome.internal.firmware.WbSmarthomeFirmwareProvider;
 import org.openhab.binding.wbsmarthome.internal.hub.HubSocket;
 import org.openhab.binding.wbsmarthome.internal.hub.WbSmarthomeHub;
 import org.openhab.core.config.core.Configuration;
@@ -48,6 +53,10 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.BaseThingHandler;
 import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.thing.binding.builder.ThingBuilder;
+import org.openhab.core.thing.binding.firmware.Firmware;
+import org.openhab.core.thing.binding.firmware.FirmwareUpdateHandler;
+import org.openhab.core.thing.binding.firmware.ProgressCallback;
+import org.openhab.core.thing.binding.firmware.ProgressStep;
 import org.openhab.core.thing.type.ChannelKind;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
@@ -68,10 +77,16 @@ import com.google.gson.JsonParseException;
  * device connects to the hub endpoint of openHAB on every wake-up; in between the thing stays ONLINE until a
  * wake-up is missed, and commands are queued until the next wake-up.
  *
+ * Firmware updates (protocol section 14): openHAB offers the versions of the manifest in the thing configuration
+ * ({@link WbSmarthomeFirmwareProvider}); on install the handler downloads and verifies the image, serves it with
+ * {@link FirmwareServlet} and tells the device (Sys.Update), which downloads it and restarts. Sleeping devices get
+ * it at their next wake-up.
+ *
  * @author Whirlingbits - Initial contribution
  */
 @NonNullByDefault
-public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeClient.Listener, WbSmarthomeHub.Device {
+public class WbSmarthomeHandler extends BaseThingHandler
+        implements WbSmarthomeClient.Listener, WbSmarthomeHub.Device, FirmwareUpdateHandler {
 
     private static final int[] RECONNECT_DELAYS_S = { 1, 2, 5, 10, 30, 60 };
 
@@ -81,6 +96,18 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
     private final WbSmarthomeHub hub;
     private final Supplier<@Nullable String> hubUrl;
     private final Storage<String> storage;
+    private final FirmwareServlet firmwareServlet;
+    private final Supplier<@Nullable String> httpBase;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NORMAL).build();
+
+    /** firmware update in progress (guarded by updateLock) */
+    private final Object updateLock = new Object();
+    private @Nullable ProgressCallback updateCallback;
+    private @Nullable String updateTarget;
+    private @Nullable String updateToken;
+    private @Nullable JsonObject pendingUpdate;
+    private boolean updateDone;
 
     private WbSmarthomeConfiguration config = new WbSmarthomeConfiguration();
     private @Nullable WbSmarthomeClient client;
@@ -102,6 +129,7 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
     private volatile Map<String, List<Spec>> specsByEntity = Map.of();
     /** last values, key: entity id + "/" + channel */
     private final Map<String, String> values = new ConcurrentHashMap<>();
+
     private record QueuedCommand(String entityId, @Nullable String channel, Object value) {
     }
 
@@ -113,8 +141,11 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
     private final List<String[]> buffered = new ArrayList<>();
 
     public WbSmarthomeHandler(Thing thing, WbSmarthomeStateDescriptionProvider stateDescriptionProvider,
-            WbSmarthomeHub hub, Supplier<@Nullable String> hubUrl, Storage<String> storage) {
+            WbSmarthomeHub hub, Supplier<@Nullable String> hubUrl, Storage<String> storage,
+            FirmwareServlet firmwareServlet, Supplier<@Nullable String> httpBase) {
         super(thing);
+        this.firmwareServlet = firmwareServlet;
+        this.httpBase = httpBase;
         this.stateDescriptionProvider = stateDescriptionProvider;
         this.hub = hub;
         this.hubUrl = hubUrl;
@@ -156,6 +187,7 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
     @Override
     public void dispose() {
         disposed = true;
+        finishUpdate("firmware.not-connected", "");
         cancel(reconnectJob);
         reconnectJob = null;
         cancel(graceJob);
@@ -241,8 +273,8 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
     // Sleeping devices
     // ------------------------------------------------------------------
     /** The device is awake and connected by the binding: let it connect to openHAB from now on. */
-    private void configureHub(WbSmarthomeClient c) throws IOException, WbSmarthomeClient.RpcException,
-            InterruptedException {
+    private void configureHub(WbSmarthomeClient c)
+            throws IOException, WbSmarthomeClient.RpcException, InterruptedException {
         String url = hubUrl.get();
         String id = deviceId;
         if (url == null || id == null) {
@@ -270,8 +302,8 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
      * Deliver queued commands and let the device sleep. {@code ownConnection}: the binding opened the connection
      * and closes it, because a device in deep sleep cannot close it (it would only time out).
      */
-    private void afterWake(WbSmarthomeClient c, boolean ownConnection) throws IOException,
-            WbSmarthomeClient.RpcException, InterruptedException {
+    private void afterWake(WbSmarthomeClient c, boolean ownConnection)
+            throws IOException, WbSmarthomeClient.RpcException, InterruptedException {
         List<QueuedCommand> commands;
         synchronized (queued) {
             commands = new ArrayList<>(queued.values());
@@ -282,6 +314,21 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
                 c.command(cmd.entityId(), cmd.channel(), cmd.value());
             } catch (WbSmarthomeClient.RpcException e) {
                 logger.warn("Queued command {} for {} rejected: {}", cmd.value(), cmd.entityId(), e.getMessage());
+            }
+        }
+        JsonObject update;
+        synchronized (updateLock) {
+            update = pendingUpdate;
+            pendingUpdate = null;
+        }
+        if (update != null) {
+            try {
+                c.call("Sys.Update", update);
+                logger.info("{} installs the firmware update", config.host);
+                save();
+                return; // downloads and restarts: no Device.Sleep
+            } catch (WbSmarthomeClient.RpcException e) {
+                finishUpdate("firmware.rejected", String.valueOf(e.getMessage()));
             }
         }
         if (sleeping()) {
@@ -331,6 +378,11 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
         JsonElement sleep = wake.get("sleep");
         if (sleep != null && sleep.isJsonPrimitive()) {
             sleepPeriod = sleep.getAsInt();
+        }
+        String swVersion = string(wake, "sw_version");
+        if (swVersion != null && !swVersion.isEmpty()) {
+            updateProperty(Thing.PROPERTY_FIRMWARE_VERSION, swVersion);
+            checkUpdateDone(swVersion);
         }
         JsonElement states = wake.get("states");
         if (states != null && states.isJsonArray()) {
@@ -501,6 +553,7 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
         putIfNotNull(props, Thing.PROPERTY_FIRMWARE_VERSION, info.sw_version);
         putIfNotNull(props, Thing.PROPERTY_HARDWARE_VERSION, info.hw_version);
         updateProperties(props);
+        checkUpdateDone(info.sw_version);
     }
 
     private static void putIfNotNull(Map<String, String> map, String key, @Nullable String value) {
@@ -529,8 +582,8 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
         for (Spec spec : newSpecs.values()) {
             ChannelUID uid = new ChannelUID(getThing().getUID(), spec.channelId());
             ChannelBuilder builder = ChannelBuilder
-                    .create(uid, spec.kind() == Kind.TRIGGER ? null : spec.kind().itemType)
-                    .withType(spec.kind().type).withLabel(spec.label())
+                    .create(uid, spec.kind() == Kind.TRIGGER ? null : spec.kind().itemType).withType(spec.kind().type)
+                    .withLabel(spec.label())
                     .withKind(spec.kind() == Kind.TRIGGER ? ChannelKind.TRIGGER : ChannelKind.STATE);
             channels.add(builder.build());
             stateDescriptionProvider.set(uid, spec.description());
@@ -683,6 +736,190 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
         }
         if (spec.kind() == Kind.BUTTON) {
             updateState(channelUID, OnOffType.OFF);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Firmware update (protocol section 14)
+    // ------------------------------------------------------------------
+    @Override
+    public boolean isUpdateExecutable() {
+        WbSmarthomeClient c = client;
+        synchronized (updateLock) {
+            if (updateCallback != null) {
+                return false;
+            }
+        }
+        return !disposed && c != null && getThing().getStatus() == ThingStatus.ONLINE
+                && (c.isConnected() || sleeping());
+    }
+
+    @Override
+    public void updateFirmware(Firmware firmware, ProgressCallback progressCallback) {
+        progressCallback.defineSequence(ProgressStep.DOWNLOADING, ProgressStep.TRANSFERRING, ProgressStep.UPDATING,
+                ProgressStep.REBOOTING);
+        Map<String, String> props = firmware.getProperties();
+        String url = props.get(WbSmarthomeFirmwareProvider.PROP_URL);
+        String sha256 = props.get(WbSmarthomeFirmwareProvider.PROP_SHA256);
+        String sizeText = props.get(WbSmarthomeFirmwareProvider.PROP_SIZE);
+        if (url == null || sha256 == null) {
+            progressCallback.failed("firmware.download-failed", "no image in the manifest");
+            return;
+        }
+        long size = 0;
+        try {
+            size = sizeText != null ? Long.parseLong(sizeText) : 0;
+        } catch (NumberFormatException e) {
+            // no size: the SHA-256 is checked anyway
+        }
+        String version = firmware.getVersion();
+        FirmwareManifest manifest = new FirmwareManifest(version, url, sha256, size, null, null, null, null);
+
+        progressCallback.next(); // DOWNLOADING (openHAB from the registry)
+        byte[] image;
+        try {
+            image = manifest.download(http, config.firmwareHeader.isBlank() ? null : config.firmwareHeader);
+        } catch (IOException e) {
+            progressCallback.failed("firmware.download-failed", String.valueOf(e.getMessage()));
+            return;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            progressCallback.canceled();
+            return;
+        }
+        String base = httpBase.get();
+        if (base == null) {
+            progressCallback.failed("firmware.no-address");
+            return;
+        }
+        String token = firmwareServlet.offer(image, FirmwareServlet.TTL_MS);
+        JsonObject params = new JsonObject();
+        params.addProperty("url", base + FirmwareServlet.PATH + "/" + token);
+        params.addProperty("sha256", sha256);
+        params.addProperty("size", image.length);
+        params.addProperty("version", version);
+
+        progressCallback.next(); // TRANSFERRING (the device downloads from openHAB)
+        synchronized (updateLock) {
+            updateCallback = progressCallback;
+            updateTarget = version;
+            updateToken = token;
+            updateDone = false;
+        }
+        WbSmarthomeClient c = client;
+        if (c != null && c.isConnected()) {
+            try {
+                c.call("Sys.Update", params);
+                logger.info("{} installs firmware {}", config.host, version);
+            } catch (WbSmarthomeClient.RpcException e) {
+                finishUpdate("firmware.rejected", String.valueOf(e.getMessage()));
+            } catch (IOException e) {
+                finishUpdate("firmware.not-connected", "");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                cancel();
+            }
+        } else if (sleeping()) {
+            synchronized (updateLock) {
+                pendingUpdate = params;
+            }
+            logger.info("{} sleeps, installs firmware {} at its next wake-up", config.host, version);
+            progressCallback.pending();
+        } else {
+            finishUpdate("firmware.not-connected", "");
+        }
+    }
+
+    @Override
+    public void cancel() {
+        ProgressCallback cb = takeUpdate();
+        if (cb != null) {
+            try {
+                cb.canceled();
+            } catch (IllegalStateException e) {
+                // already finished
+            }
+        }
+    }
+
+    @Override
+    public void onUpdate(String state, int progress, @Nullable String error) {
+        ProgressCallback cb;
+        boolean advance = false;
+        synchronized (updateLock) {
+            cb = updateCallback;
+            if (cb != null && "done".equals(state) && !updateDone) {
+                updateDone = true;
+                advance = true;
+            }
+        }
+        if (cb == null) {
+            return;
+        }
+        try {
+            switch (state) {
+                case "downloading" -> cb.update(Math.max(0, Math.min(99, progress)));
+                case "done" -> {
+                    if (advance) {
+                        cb.next(); // UPDATING
+                        cb.next(); // REBOOTING: success when the device reports the new version
+                    }
+                }
+                case "failed" -> finishUpdate("firmware.failed", error != null ? error : state);
+                default -> {
+                }
+            }
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            logger.debug("Firmware progress of {}: {}", config.host, e.getMessage());
+        }
+    }
+
+    /** The device runs {@code swVersion} (after a restart or wake-up): the update is done if it is the target */
+    private void checkUpdateDone(@Nullable String swVersion) {
+        ProgressCallback cb;
+        boolean advance;
+        synchronized (updateLock) {
+            cb = updateCallback;
+            if (cb == null || swVersion == null || !swVersion.equals(updateTarget)) {
+                return;
+            }
+            advance = !updateDone;
+        }
+        takeUpdate();
+        try {
+            if (advance) {
+                cb.next();
+                cb.next();
+            }
+            cb.success();
+            logger.info("{} runs firmware {} now", config.host, swVersion);
+        } catch (IllegalStateException e) {
+            logger.debug("Firmware update of {}: {}", config.host, e.getMessage());
+        }
+    }
+
+    private void finishUpdate(String messageKey, String argument) {
+        ProgressCallback cb = takeUpdate();
+        if (cb != null) {
+            try {
+                cb.failed(messageKey, argument);
+            } catch (IllegalStateException e) {
+                // already finished
+            }
+        }
+    }
+
+    /** Ends the update: withdraws the image and returns the callback (null if none) */
+    private @Nullable ProgressCallback takeUpdate() {
+        synchronized (updateLock) {
+            ProgressCallback cb = updateCallback;
+            firmwareServlet.withdraw(updateToken);
+            updateCallback = null;
+            updateTarget = null;
+            updateToken = null;
+            pendingUpdate = null;
+            updateDone = false;
+            return cb;
         }
     }
 }

@@ -40,6 +40,16 @@ else is needed. If the implicit user role is disabled, create an API token and e
 | `token` | text | Access token, if the device requires one | | no |
 | `openhabToken` | text | openHAB API token, only for battery devices when the implicit user role is disabled | | no |
 | `hubToken` | text | Created by the binding for battery devices | | no |
+| `firmwareUrl` | text | Firmware manifest (`manifest.json`, protocol section 14.2) | | no |
+| `firmwareHeader` | text | HTTP header for manifest and image, e.g. `PRIVATE-TOKEN: glpat-…` | | no |
+
+## Firmware Updates
+
+With `firmwareUrl` set, openHAB shows newer firmware versions on the thing page (Firmware). On install the
+binding downloads the image (with `firmwareHeader`, if the registry needs credentials), checks size and SHA-256
+and serves it under `http://<openhab>:8080/wbsmarthome/firmware/<token>`; the device downloads it from there
+(`Sys.Update`) and restarts. Battery powered devices get the update at their next wake-up; openHAB cancels an
+update that does not finish within its firmware update timeout (default 30 minutes).
 
 ## Channels
 

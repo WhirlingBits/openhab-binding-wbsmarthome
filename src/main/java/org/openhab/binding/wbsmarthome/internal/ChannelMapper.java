@@ -32,6 +32,7 @@ import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.types.StopMoveType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
+import org.openhab.core.thing.type.ChannelTypeUID;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
 import org.openhab.core.types.StateDescriptionFragment;
@@ -39,7 +40,6 @@ import org.openhab.core.types.StateDescriptionFragmentBuilder;
 import org.openhab.core.types.StateOption;
 import org.openhab.core.types.UnDefType;
 import org.openhab.core.util.ColorUtil;
-import org.openhab.core.thing.type.ChannelTypeUID;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -90,8 +90,7 @@ public final class ChannelMapper {
     }
 
     private static final Set<String> NUMERIC_STATE_CHANNELS = Set.of("current_temperature", "current_humidity",
-            "temperature", "temperature_high", "temperature_low", "target_humidity", "percentage", "position",
-            "tilt");
+            "temperature", "temperature_high", "temperature_low", "target_humidity", "percentage", "position", "tilt");
 
     private ChannelMapper() {
     }
@@ -121,8 +120,7 @@ public final class ChannelMapper {
                         && main.kind() == Kind.ROLLERSHUTTER) {
                     continue; // part of the rollershutter channel
                 }
-                specs.add(channelSpec(e, c, label + " " + humanize(c.name),
-                        advanced || "attributes".equals(c.name)));
+                specs.add(channelSpec(e, c, label + " " + humanize(c.name), advanced || "attributes".equals(c.name)));
             }
         }
         return specs;
@@ -188,8 +186,8 @@ public final class ChannelMapper {
             if (step instanceof Number n && c.command != null) {
                 b.withStep(BigDecimal.valueOf(n.doubleValue()));
             }
-        } else if (numeric && (c.name.contains("humidity") || c.name.equals("percentage")
-                || c.name.equals("position") || c.name.equals("tilt"))) {
+        } else if (numeric && (c.name.contains("humidity") || c.name.equals("percentage") || c.name.equals("position")
+                || c.name.equals("tilt"))) {
             b.withPattern("%d %%");
             if (c.command != null) {
                 b.withMinimum(BigDecimal.ZERO).withMaximum(BigDecimal.valueOf(100)).withStep(BigDecimal.ONE);

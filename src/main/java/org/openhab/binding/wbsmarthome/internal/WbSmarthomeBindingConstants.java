@@ -44,6 +44,8 @@ public class WbSmarthomeBindingConstants {
     public static final String PROPERTY_SLEEP = "sleepPeriod";
     public static final String PROPERTY_ENTITIES_HASH = "entitiesHash";
     public static final String CONFIG_HUB_TOKEN = "hubToken";
+    public static final String CONFIG_FIRMWARE_URL = "firmwareUrl";
+    public static final String CONFIG_FIRMWARE_HEADER = "firmwareHeader";
 
     /** Sleeping devices stay ONLINE until 1.5 x period + 30 s after their last wake-up (protocol 13.1) */
     public static final double SLEEP_GRACE_FACTOR = 1.5;

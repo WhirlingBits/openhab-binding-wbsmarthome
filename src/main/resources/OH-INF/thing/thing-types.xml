@@ -30,14 +30,32 @@
 				<context>password</context>
 				<label>openHAB API Token</label>
 				<description>Battery powered devices connect to openHAB when they wake up. Only needed if the "implicit
-					user role" of openHAB is disabled: an API token the device sends as Authorization header.</description>
+					user role" of
+					openHAB is disabled: an API token the device sends as Authorization header.</description>
 				<advanced>true</advanced>
 			</parameter>
 			<parameter name="hubToken" type="text">
 				<context>password</context>
 				<label>Hub Token</label>
 				<description>Created by the binding for battery powered devices. The device authenticates with it when it
-					connects to openHAB.</description>
+					connects to
+					openHAB.</description>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="firmwareUrl" type="text">
+				<context>url</context>
+				<label>Firmware Manifest</label>
+				<description>Address of the firmware manifest (manifest.json). openHAB offers newer versions as firmware
+					update of
+					the thing; the device downloads the verified image from openHAB.</description>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="firmwareHeader" type="text">
+				<context>password</context>
+				<label>Firmware Download Header</label>
+				<description>Optional HTTP header for manifest and firmware, e.g. "PRIVATE-TOKEN: glpat-..." for a GitLab
+					package
+					registry.</description>
 				<advanced>true</advanced>
 			</parameter>
 		</config-description>

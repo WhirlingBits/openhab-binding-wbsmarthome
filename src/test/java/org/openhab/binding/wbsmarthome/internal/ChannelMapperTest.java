@@ -76,7 +76,8 @@ public class ChannelMapperTest {
 
     private static Set<String> optionValues(Spec spec) {
         var description = Objects.requireNonNull(spec.description());
-        return Objects.requireNonNull(description.getOptions()).stream().map(StateOption::getValue).collect(Collectors.toSet());
+        return Objects.requireNonNull(description.getOptions()).stream().map(StateOption::getValue)
+                .collect(Collectors.toSet());
     }
 
     @Test

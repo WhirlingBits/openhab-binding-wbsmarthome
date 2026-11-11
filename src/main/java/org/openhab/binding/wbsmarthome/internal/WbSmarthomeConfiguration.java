@@ -28,4 +28,8 @@ public class WbSmarthomeConfiguration {
     public String hubToken = "";
     /** openHAB API token, only needed if the "implicit user role" of openHAB is disabled */
     public String openhabToken = "";
+    /** firmware manifest (protocol section 14.2), empty: no firmware updates */
+    public String firmwareUrl = "";
+    /** optional "Name: value" header for the download of manifest and image (e.g. PRIVATE-TOKEN of GitLab) */
+    public String firmwareHeader = "";
 }

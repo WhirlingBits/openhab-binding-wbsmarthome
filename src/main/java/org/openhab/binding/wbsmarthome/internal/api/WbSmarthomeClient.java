@@ -66,6 +66,10 @@ public class WbSmarthomeClient {
         default void onWake(JsonObject params) {
         }
 
+        /** NotifyUpdate: progress of a firmware update (protocol section 14) */
+        default void onUpdate(String state, int progress, @Nullable String error) {
+        }
+
         void onDisconnected(String reason);
     }
 
@@ -343,8 +347,8 @@ public class WbSmarthomeClient {
                     JsonObject err = error.getAsJsonObject();
                     JsonElement code = err.get("code");
                     String message = string(err, "message");
-                    future.completeExceptionally(new RpcException(code != null ? code.getAsInt() : 0,
-                            message != null ? message : "error"));
+                    future.completeExceptionally(
+                            new RpcException(code != null ? code.getAsInt() : 0, message != null ? message : "error"));
                 } else {
                     future.complete(msg.get("result"));
                 }
@@ -370,6 +374,15 @@ public class WbSmarthomeClient {
             listener.onDeviceChanged();
         } else if ("NotifyWake".equals(method)) {
             listener.onWake(params);
+        } else if ("NotifyUpdate".equals(method)) {
+            String state = string(params, "state");
+            JsonElement progress = params.get("progress");
+            if (state != null) {
+                int percent = progress != null && progress.isJsonPrimitive() && progress.getAsJsonPrimitive().isNumber()
+                        ? progress.getAsInt()
+                        : 0;
+                listener.onUpdate(state, percent, string(params, "error"));
+            }
         }
     }
 
