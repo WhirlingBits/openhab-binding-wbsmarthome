@@ -192,7 +192,7 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
             reconnectAttempt = 0;
             if (sleeping()) {
                 configureHub(c);
-                afterWake(c);
+                afterWake(c, true);
             }
             updateStatus(ThingStatus.ONLINE);
         } catch (WbSmarthomeClient.AuthException e) {
@@ -266,9 +266,12 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
         logger.info("{} connects to {} on every wake-up", id, url);
     }
 
-    /** Reload a changed description, deliver queued commands, let the device sleep. */
-    private void afterWake(WbSmarthomeClient c) throws IOException, WbSmarthomeClient.RpcException,
-            InterruptedException {
+    /**
+     * Deliver queued commands and let the device sleep. {@code ownConnection}: the binding opened the connection
+     * and closes it, because a device in deep sleep cannot close it (it would only time out).
+     */
+    private void afterWake(WbSmarthomeClient c, boolean ownConnection) throws IOException,
+            WbSmarthomeClient.RpcException, InterruptedException {
         List<QueuedCommand> commands;
         synchronized (queued) {
             commands = new ArrayList<>(queued.values());
@@ -283,6 +286,9 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
         }
         if (sleeping()) {
             c.call("Device.Sleep", null);
+            if (ownConnection) {
+                c.disconnect();
+            }
         }
         save();
     }
@@ -310,7 +316,7 @@ public class WbSmarthomeHandler extends BaseThingHandler implements WbSmarthomeC
                         applyState(key[0], "null".equals(key[1]) ? null : key[1], v.getValue());
                     }
                 }
-                afterWake(c);
+                afterWake(c, false);
             } catch (IOException | WbSmarthomeClient.RpcException e) {
                 logger.debug("Wake handling of {} stopped: {}", config.host, e.getMessage());
             } catch (InterruptedException e) {
