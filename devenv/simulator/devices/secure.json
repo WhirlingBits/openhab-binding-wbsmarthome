@@ -1,0 +1,527 @@
+{
+ "info": {
+  "id": "test_secure_001",
+  "name": "Test Secure 001",
+  "model": "Simulator",
+  "serial": "ts001",
+  "manufacturer": "Whirlingbits",
+  "sw_version": "0.1.0",
+  "mac": "02:00:00:00:0a:02",
+  "api": 1
+ },
+ "entities": [
+  {
+   "id": "temperature",
+   "type": "sensor",
+   "name": "Temperature",
+   "device_class": "temperature",
+   "unit": "°C",
+   "state_class": "measurement",
+   "state": true,
+   "command": null,
+   "channels": [],
+   "attrs": {
+    "suggested_display_precision": 1
+   }
+  },
+  {
+   "id": "leak",
+   "type": "binary_sensor",
+   "name": "Leak",
+   "device_class": "moisture",
+   "state": true,
+   "command": null,
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "pump",
+   "type": "switch",
+   "name": "Pump",
+   "device_class": "outlet",
+   "state": true,
+   "command": {
+    "kind": "onoff"
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "mode",
+   "type": "select",
+   "name": "Mode",
+   "options": [
+    "off",
+    "eco",
+    "boost"
+   ],
+   "state": true,
+   "command": {
+    "kind": "list",
+    "values": [
+     "off",
+     "eco",
+     "boost"
+    ]
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "target",
+   "type": "number",
+   "name": "Target temperature",
+   "unit": "°C",
+   "min": 15,
+   "max": 30,
+   "step": 0.5,
+   "state": true,
+   "command": {
+    "kind": "number"
+   },
+   "channels": [],
+   "attrs": {
+    "mode": "slider"
+   }
+  },
+  {
+   "id": "label",
+   "type": "text",
+   "name": "Label",
+   "min": 0,
+   "max": 20,
+   "entity_category": "config",
+   "state": true,
+   "command": {
+    "kind": "text"
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "restart",
+   "type": "button",
+   "name": "Restart",
+   "device_class": "restart",
+   "entity_category": "config",
+   "state": false,
+   "command": {
+    "kind": "list",
+    "values": [
+     "PRESS"
+    ]
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "light",
+   "type": "light",
+   "name": "Light",
+   "state": true,
+   "command": {
+    "kind": "json"
+   },
+   "channels": [],
+   "attrs": {
+    "brightness": true,
+    "supported_color_modes": [
+     "brightness"
+    ]
+   }
+  },
+  {
+   "id": "shutter",
+   "type": "cover",
+   "name": "Shutter",
+   "device_class": "shutter",
+   "state": true,
+   "command": {
+    "kind": "list",
+    "values": [
+     "OPEN",
+     "CLOSE",
+     "STOP"
+    ]
+   },
+   "channels": [
+    {
+     "name": "position",
+     "state": true,
+     "command": {
+      "kind": "number"
+     }
+    }
+   ],
+   "attrs": {}
+  },
+  {
+   "id": "hvac",
+   "type": "climate",
+   "name": "Thermostat",
+   "state": false,
+   "command": null,
+   "channels": [
+    {
+     "name": "mode",
+     "state": true,
+     "command": {
+      "kind": "list",
+      "values": [
+       "off",
+       "heat",
+       "auto"
+      ]
+     }
+    },
+    {
+     "name": "temperature",
+     "state": true,
+     "command": {
+      "kind": "number"
+     }
+    },
+    {
+     "name": "current_temperature",
+     "state": true,
+     "command": null
+    },
+    {
+     "name": "action",
+     "state": true,
+     "command": null
+    }
+   ],
+   "attrs": {
+    "modes": [
+     "off",
+     "heat",
+     "auto"
+    ],
+    "min_temp": 5,
+    "max_temp": 30,
+    "temp_step": 0.5
+   }
+  },
+  {
+   "id": "button_1",
+   "type": "trigger",
+   "name": "Button 1",
+   "trigger_type": "button_short_press",
+   "trigger_subtype": "button_1",
+   "state": false,
+   "command": null,
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "remote",
+   "type": "event",
+   "name": "Remote",
+   "device_class": "button",
+   "options": [
+    "press",
+    "hold"
+   ],
+   "state": false,
+   "command": null,
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "firmware",
+   "type": "update",
+   "name": "Firmware",
+   "device_class": "firmware",
+   "entity_category": "diagnostic",
+   "state": true,
+   "command": {
+    "kind": "list",
+    "values": [
+     "INSTALL"
+    ]
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "fan",
+   "type": "fan",
+   "name": "Fan",
+   "state": true,
+   "command": {
+    "kind": "onoff"
+   },
+   "channels": [
+    {
+     "name": "percentage",
+     "state": true,
+     "command": {
+      "kind": "number"
+     }
+    },
+    {
+     "name": "preset_mode",
+     "state": true,
+     "command": {
+      "kind": "list",
+      "values": [
+       "eco",
+       "sleep"
+      ]
+     }
+    },
+    {
+     "name": "oscillation",
+     "state": true,
+     "command": {
+      "kind": "list",
+      "values": [
+       "oscillate_on",
+       "oscillate_off"
+      ]
+     }
+    }
+   ],
+   "attrs": {
+    "preset_modes": [
+     "eco",
+     "sleep"
+    ]
+   }
+  },
+  {
+   "id": "door_lock",
+   "type": "lock",
+   "name": "Door lock",
+   "state": true,
+   "command": {
+    "kind": "list",
+    "values": [
+     "LOCK",
+     "UNLOCK",
+     "OPEN"
+    ]
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "valve",
+   "type": "valve",
+   "name": "Water valve",
+   "device_class": "water",
+   "state": true,
+   "command": {
+    "kind": "list",
+    "values": [
+     "OPEN",
+     "CLOSE",
+     "STOP"
+    ]
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "siren",
+   "type": "siren",
+   "name": "Siren",
+   "state": true,
+   "command": {
+    "kind": "onoff"
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "evening",
+   "type": "scene",
+   "name": "Evening",
+   "state": false,
+   "command": {
+    "kind": "list",
+    "values": [
+     "ON"
+    ]
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "service_date",
+   "type": "date",
+   "name": "Service date",
+   "entity_category": "config",
+   "state": true,
+   "command": {
+    "kind": "date"
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "light_on",
+   "type": "time",
+   "name": "Light on",
+   "entity_category": "config",
+   "state": true,
+   "command": {
+    "kind": "time"
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "next_feeding",
+   "type": "datetime",
+   "name": "Next feeding",
+   "state": true,
+   "command": {
+    "kind": "datetime"
+   },
+   "channels": [],
+   "attrs": {}
+  },
+  {
+   "id": "rssi",
+   "type": "sensor",
+   "name": "Signal strength",
+   "device_class": "signal_strength",
+   "unit": "dBm",
+   "state_class": "measurement",
+   "entity_category": "diagnostic",
+   "state": true,
+   "command": null,
+   "channels": [],
+   "attrs": {}
+  }
+ ],
+ "states": [
+  {
+   "id": "temperature",
+   "channel": null,
+   "value": "21.5"
+  },
+  {
+   "id": "leak",
+   "channel": null,
+   "value": "OFF"
+  },
+  {
+   "id": "pump",
+   "channel": null,
+   "value": "OFF"
+  },
+  {
+   "id": "mode",
+   "channel": null,
+   "value": "eco"
+  },
+  {
+   "id": "target",
+   "channel": null,
+   "value": "24"
+  },
+  {
+   "id": "label",
+   "channel": null,
+   "value": "Living room"
+  },
+  {
+   "id": "light",
+   "channel": null,
+   "value": "{\"state\":\"OFF\",\"brightness\":128,\"color_mode\":\"brightness\"}"
+  },
+  {
+   "id": "shutter",
+   "channel": null,
+   "value": "open"
+  },
+  {
+   "id": "shutter",
+   "channel": "position",
+   "value": "100"
+  },
+  {
+   "id": "hvac",
+   "channel": "mode",
+   "value": "heat"
+  },
+  {
+   "id": "hvac",
+   "channel": "temperature",
+   "value": "21"
+  },
+  {
+   "id": "hvac",
+   "channel": "current_temperature",
+   "value": "20.5"
+  },
+  {
+   "id": "hvac",
+   "channel": "action",
+   "value": "heating"
+  },
+  {
+   "id": "firmware",
+   "channel": null,
+   "value": "{\"installed_version\":\"0.1.0\",\"latest_version\":\"0.1.0\"}"
+  },
+  {
+   "id": "rssi",
+   "channel": null,
+   "value": "-55"
+  },
+  {
+   "id": "fan",
+   "channel": null,
+   "value": "OFF"
+  },
+  {
+   "id": "fan",
+   "channel": "percentage",
+   "value": "50"
+  },
+  {
+   "id": "fan",
+   "channel": "preset_mode",
+   "value": "eco"
+  },
+  {
+   "id": "fan",
+   "channel": "oscillation",
+   "value": "oscillate_off"
+  },
+  {
+   "id": "door_lock",
+   "channel": null,
+   "value": "LOCKED"
+  },
+  {
+   "id": "valve",
+   "channel": null,
+   "value": "closed"
+  },
+  {
+   "id": "siren",
+   "channel": null,
+   "value": "OFF"
+  },
+  {
+   "id": "service_date",
+   "channel": null,
+   "value": "2026-12-01"
+  },
+  {
+   "id": "light_on",
+   "channel": null,
+   "value": "08:30:00"
+  },
+  {
+   "id": "next_feeding",
+   "channel": null,
+   "value": "2026-11-10T18:00:00+00:00"
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+# Simulated WB Smarthome devices for the openHAB test instance (../docker-compose.yml).
+#
+#   docker compose -f devenv/simulator/docker-compose.yml up -d --build
+#   docker compose -f devenv/simulator/docker-compose.yml logs -f
+#
+# Host network: the devices announce themselves with mDNS (_wb-smarthome._tcp) on SIM_HOST, so openHAB
+# discovers them. SIM_HOST must be the LAN address of this host (default 192.168.30.163).
+#
+# | Device           | Port | Notes                                                         |
+# |------------------|------|---------------------------------------------------------------|
+# | test_plug_001    | 8094 | always on, no token, temperature changes every 5 s            |
+# | test_secure_001  | 8095 | always on, token "test-token" (inbox: "token required")       |
+# | test_battery_001 | 8096 | battery: 10 min setup window after start, then wakes every 60 s |
+#
+# Battery device missed the setup window: docker compose ... restart sim-battery
+x-sim: &sim
+  build:
+    # wb-smarthome repository next to this one
+    context: ../../../wb-smarthome
+    dockerfile_inline: |
+      FROM python:3.12-slim
+      COPY . /src
+      RUN pip install --no-cache-dir "/src[simulator]"
+      ENTRYPOINT ["wb-smarthome-simulator"]
+  image: wb-smarthome-simulator:dev
+  network_mode: host
+  restart: unless-stopped
+  volumes:
+    - ./devices:/devices:ro
+
+services:
+  sim-plug:
+    <<: *sim
+    container_name: wb-sim-plug
+    command: ["--host", "${SIM_HOST:-192.168.30.163}", "--port", "8094", "--device", "/devices/plug.json",
+              "--mdns", "--demo", "5", "-v"]
+
+  sim-secure:
+    <<: *sim
+    container_name: wb-sim-secure
+    command: ["--host", "${SIM_HOST:-192.168.30.163}", "--port", "8095", "--device", "/devices/secure.json",
+              "--token", "test-token", "--mdns", "--demo", "10", "-v"]
+
+  sim-battery:
+    <<: *sim
+    container_name: wb-sim-battery
+    command: ["--host", "${SIM_HOST:-192.168.30.163}", "--port", "8096", "--device", "/devices/battery.json",
+              "--sleep", "60", "--setup", "600", "--mdns", "-v"]
