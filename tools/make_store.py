@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""addons.json for the "JSON 3rd Party Add-on Service" of openHAB (Settings > Add-on Management).
+"""addons.json for the "JSON 3rd Party Add-on Service" of openHAB (Settings > System Settings > JSON 3rd Party Add-on Service).
 
     tools/make_store.py --version 1.1.0 \
         --jar-url https://github.com/WhirlingBits/openhab-binding-wbsmarthome/releases/download/v1.1.0/org.openhab.binding.wbsmarthome-1.1.0.jar \

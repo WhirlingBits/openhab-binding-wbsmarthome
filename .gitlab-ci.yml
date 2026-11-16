@@ -1,7 +1,7 @@
 # Build with the parent POM of openhab-addons (Maven >= 3.9.6, Java 21) and run the unit tests.
 #
 # Release (tag v1.1.0): the jar is built as version 1.1.0 and published with addons.json as a GitHub release.
-# openHAB users add the store once (Settings > Add-on Management > JSON 3rd Party Add-on Service > URLs):
+# openHAB users add the store once (Settings > System Settings > JSON 3rd Party Add-on Service > URLs):
 #   https://github.com/WhirlingBits/openhab-binding-wbsmarthome/releases/latest/download/addons.json
 #
 # CI/CD variables: GITHUB_TOKEN (masked, protected; fine-grained token with "Contents: read and write" on the
@@ -65,7 +65,7 @@ release-github:
         -o addons.json
       STORE="https://github.com/${GITHUB_REPO}/releases/latest/download/addons.json"
       python3 tools/github_release.py --repo "$GITHUB_REPO" --tag "$CI_COMMIT_TAG" \
-        --notes "Install: openHAB > Settings > Add-on Management > JSON 3rd Party Add-on Service, URL ${STORE}, then Add-ons > Bindings > WB Smarthome. Update: uninstall and install again (the configuration of the things is kept)." \
+        --notes "Install: openHAB > Settings > System Settings > JSON 3rd Party Add-on Service, URL ${STORE}, then Add-ons > Bindings > WB Smarthome. Update: uninstall and install again (the configuration of the things is kept)." \
         "$JAR" addons.json
   artifacts:
     paths: [addons.json]

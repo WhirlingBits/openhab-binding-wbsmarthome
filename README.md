@@ -12,20 +12,14 @@ discovers them through Home Assistant MQTT discovery.
 The binding is not part of the official openHAB distribution. Install it from its add-on store (a JSON file
 published with every release on GitHub):
 
-1. openHAB: *Settings → Add-on Management → JSON 3rd Party Add-on Service*, field *URLs*:
+1. openHAB: *Settings → System Settings → JSON 3rd Party Add-on Service* (German UI: *JSON Drittanbieter Add-Ons*), field *URLs*:
    `https://github.com/WhirlingBits/openhab-binding-wbsmarthome/releases/latest/download/addons.json`
    (several stores: separated by `|`)
 2. *Add-ons → Bindings*: install **WB Smarthome**.
 
-**Update:** openHAB does not announce new versions of third-party add-ons. Uninstall and install the binding
-again (*Add-ons → Bindings → WB Smarthome*); the things and their configuration are kept. openHAB reads the store
-at most every 15 minutes.
-
-Without the store: copy the jar of a release to the `addons` folder of openHAB (`/etc/openhab/addons`,
-`/openhab/addons` in Docker); replacing the file updates the binding. Use only one of the two ways.
-
-Each release is built for one openHAB minor version (e.g. 5.2.x); the store only offers it to compatible
-installations.
+**Update:** openHAB does not announce or install new versions of third-party add-ons. To update, uninstall the
+binding and install it again; the Things and their configuration are kept. Details, rollback and notifications
+about new releases: [docs/install-and-update.md](docs/install-and-update.md).
 
 ## Supported Things
 
@@ -121,6 +115,7 @@ A tag `v1.1.0` builds the jar as version 1.1.0, pushes the tag to GitHub and cre
 the jar and `addons.json` (`.gitlab-ci.yml`, `tools/make_store.py`, `tools/github_release.py`). Needed once:
 the public repository on GitHub, a CI/CD variable `GITHUB_TOKEN` (masked, protected; fine-grained token with
 "Contents: read and write") and protected tags `v*`.
+Step by step: [docs/install-and-update.md](docs/install-and-update.md#for-maintainers).
 
 ## Build
 
