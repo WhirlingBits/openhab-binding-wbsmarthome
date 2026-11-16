@@ -258,7 +258,16 @@ public class WbSmarthomeHandler extends BaseThingHandler
         int delay = RECONNECT_DELAYS_S[Math.min(reconnectAttempt, RECONNECT_DELAYS_S.length - 1)];
         reconnectAttempt++;
         logger.debug("Reconnecting to {} in {} s", config.host, delay);
-        reconnectJob = scheduler.schedule(this::connect, delay, TimeUnit.SECONDS);
+        reconnectJob = scheduler.schedule(this::reconnect, delay, TimeUnit.SECONDS);
+    }
+
+    /**
+     * Runs as the reconnect job. Forget the job before connecting: while it runs it is not done, and a failing
+     * {@link #connect()} would otherwise find it in {@link #scheduleReconnect()} and never try again.
+     */
+    private synchronized void reconnect() {
+        reconnectJob = null;
+        connect();
     }
 
     private static class UnsupportedApiException extends Exception {
