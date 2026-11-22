@@ -86,6 +86,9 @@ public class DisplaySync {
     static final int MAX_STATE_BYTES = 63;
     static final int MAX_UNIT_BYTES = 11;
     private static final long DEBOUNCE_MS = 300;
+    /** All values every minute, at most a third of the age after which the device greys a value out */
+    static final int REFRESH_SECONDS = 60;
+    static final int VALUE_MAX_AGE_S = 180;
     private static final List<String> PAGE_KEYS = List.of("id", "title", "nav", "grid");
     private static final List<String> WIDGET_KEYS = List.of("id", "type", "label", "col", "row", "col_span", "row_span",
             "action", "target_page", "text", "source");
@@ -116,6 +119,7 @@ public class DisplaySync {
 
     private final Set<String> pending = new LinkedHashSet<>();
     private @Nullable ScheduledFuture<?> flushJob;
+    private @Nullable ScheduledFuture<?> refreshJob;
     private volatile @Nullable Rpc rpc;
     private volatile boolean display;
 
@@ -402,8 +406,10 @@ public class DisplaySync {
      */
     public void connected(Rpc rpc) {
         this.rpc = rpc;
+        JsonObject info;
         try {
-            rpc.call("Display.GetInfo", null);
+            JsonElement result = rpc.call("Display.GetInfo", null);
+            info = result.isJsonObject() ? result.getAsJsonObject() : new JsonObject();
         } catch (Exception e) {
             display = false;
             if (!isMethodNotFound(e)) {
@@ -432,11 +438,40 @@ public class DisplaySync {
                 }
             }
             index(onDevice);
-            List<String> all = new ArrayList<>();
-            byItem.values().forEach(all::addAll);
-            send(rpc, all);
+            refreshAll();
         } catch (Exception ex) {
             logger.warn("{}: display not updated: {}", name, ex.getMessage());
+        }
+        // All values regularly, so the device can grey out what is not renewed (value_max_age_s)
+        synchronized (pending) {
+            ScheduledFuture<?> job = refreshJob;
+            if (job != null) {
+                job.cancel(false);
+            }
+            int interval = refreshInterval(info);
+            refreshJob = scheduler.scheduleWithFixedDelay(this::refreshAll, interval, interval, TimeUnit.SECONDS);
+        }
+    }
+
+    /** Seconds between two full value updates for a device with this Display.GetInfo */
+    static int refreshInterval(JsonObject info) {
+        JsonElement age = info.get("value_max_age_s");
+        int maxAge = age != null && age.isJsonPrimitive() ? age.getAsInt() : VALUE_MAX_AGE_S;
+        return Math.max(5, Math.min(REFRESH_SECONDS, maxAge / 3));
+    }
+
+    /** All values of the openHAB items of the layout (after a connect and regularly) */
+    void refreshAll() {
+        Rpc r = rpc;
+        if (r == null || !display) {
+            return;
+        }
+        List<String> all = new ArrayList<>();
+        byItem.values().forEach(all::addAll);
+        try {
+            send(r, all);
+        } catch (Exception e) {
+            logger.debug("{}: values not sent ({}), sent again on reconnect", name, e.getMessage());
         }
     }
 
@@ -495,6 +530,11 @@ public class DisplaySync {
                 job.cancel(false);
             }
             flushJob = null;
+            ScheduledFuture<?> refresh = refreshJob;
+            if (refresh != null) {
+                refresh.cancel(false);
+            }
+            refreshJob = null;
             pending.clear();
         }
         rpc = null;

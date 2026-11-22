@@ -236,6 +236,27 @@ public class DisplaySyncTest {
     }
 
     @Test
+    public void valuesAreSentRegularly() {
+        DisplaySync sync = sync("");
+        sync.connected(device);
+        assertEquals(1, device.count("Display.SetValues"));
+        sync.refreshAll(); // what the scheduled job runs every minute
+        assertEquals(2, device.count("Display.SetValues"));
+        assertEquals(java.util.Set.of("desk", "temp", "blind", "note"), device.lastValues().keySet());
+
+        JsonObject info = new JsonObject();
+        assertEquals(60, DisplaySync.refreshInterval(info));
+        info.addProperty("value_max_age_s", 90);
+        assertEquals(30, DisplaySync.refreshInterval(info));
+        info.addProperty("value_max_age_s", 3);
+        assertEquals(5, DisplaySync.refreshInterval(info));
+
+        sync.dispose();
+        sync.refreshAll();
+        assertEquals(2, device.count("Display.SetValues"), "nothing after dispose");
+    }
+
+    @Test
     public void deviceWithoutDisplay() {
         device.display = false;
         DisplaySync sync = sync(PARAMETER);

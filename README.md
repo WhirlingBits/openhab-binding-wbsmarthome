@@ -86,7 +86,8 @@ tapped widgets.
   from Home Assistant) is followed, not overwritten. Empty: the binding never writes.
 - The device checks the layout (ids `a-z 0-9 _`, at most 23 characters; grid up to 8 × 8; pages and widgets per
   page as reported by the device) and the binding logs the reason when it is rejected.
-- Values: numbers keep their unit, `ON`/`OFF` tiles are highlighted; after every reconnect all values are sent.
+- Values: numbers keep their unit, `ON`/`OFF` tiles are highlighted. Changes are sent in batches, all values after
+  every reconnect and every minute; the device greys out values not renewed for 3 minutes.
 - Taps: `toggle` switches a Switch/Dimmer/Color item (`ON`/`OFF`) or moves a Rollershutter (`UP`/`DOWN`),
   `press` sends `ON` (e.g. to a Switch item that starts a scene or rule). `page` stays on the device. Widgets
   without an openHAB source are ignored.
