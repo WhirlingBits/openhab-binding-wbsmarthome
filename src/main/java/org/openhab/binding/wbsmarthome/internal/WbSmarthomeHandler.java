@@ -28,6 +28,8 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -38,11 +40,14 @@ import org.openhab.binding.wbsmarthome.internal.ChannelMapper.Target;
 import org.openhab.binding.wbsmarthome.internal.api.FirmwareManifest;
 import org.openhab.binding.wbsmarthome.internal.api.WbDtos;
 import org.openhab.binding.wbsmarthome.internal.api.WbSmarthomeClient;
+import org.openhab.binding.wbsmarthome.internal.display.DisplayItemEvents;
+import org.openhab.binding.wbsmarthome.internal.display.DisplaySync;
 import org.openhab.binding.wbsmarthome.internal.firmware.FirmwareServlet;
 import org.openhab.binding.wbsmarthome.internal.firmware.WbSmarthomeFirmwareProvider;
 import org.openhab.binding.wbsmarthome.internal.hub.HubSocket;
 import org.openhab.binding.wbsmarthome.internal.hub.WbSmarthomeHub;
 import org.openhab.core.config.core.Configuration;
+import org.openhab.core.items.Item;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.thing.Channel;
@@ -110,6 +115,11 @@ public class WbSmarthomeHandler extends BaseThingHandler
     private boolean updateDone;
 
     private WbSmarthomeConfiguration config = new WbSmarthomeConfiguration();
+    private final DisplayItemEvents displayEvents;
+    private final Function<String, @Nullable Item> items;
+    private final BiConsumer<String, Command> sendCommand;
+    /** Displays (Tegulo): layout, values and taps, see DisplaySync */
+    private @Nullable DisplaySync display;
     private @Nullable WbSmarthomeClient client;
     private @Nullable ScheduledFuture<?> reconnectJob;
     private @Nullable ScheduledFuture<?> graceJob;
@@ -142,8 +152,12 @@ public class WbSmarthomeHandler extends BaseThingHandler
 
     public WbSmarthomeHandler(Thing thing, WbSmarthomeStateDescriptionProvider stateDescriptionProvider,
             WbSmarthomeHub hub, Supplier<@Nullable String> hubUrl, Storage<String> storage,
-            FirmwareServlet firmwareServlet, Supplier<@Nullable String> httpBase) {
+            FirmwareServlet firmwareServlet, Supplier<@Nullable String> httpBase, DisplayItemEvents displayEvents,
+            Function<String, @Nullable Item> items, BiConsumer<String, Command> sendCommand) {
         super(thing);
+        this.displayEvents = displayEvents;
+        this.items = items;
+        this.sendCommand = sendCommand;
         this.firmwareServlet = firmwareServlet;
         this.httpBase = httpBase;
         this.stateDescriptionProvider = stateDescriptionProvider;
@@ -165,6 +179,17 @@ public class WbSmarthomeHandler extends BaseThingHandler
         if (config.host.isBlank()) {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "@text/offline.no-host");
             return;
+        }
+        try {
+            display = new DisplaySync(config.host, config.displayLayout, items, sendCommand, scheduler);
+        } catch (IllegalArgumentException e) {
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+                    "@text/offline.display-layout [\"" + e.getMessage() + "\"]");
+            return;
+        }
+        DisplaySync d = display;
+        if (d != null) {
+            displayEvents.register(d);
         }
         disposed = false;
         client = new WbSmarthomeClient(config.host, config.port, config.token, this, scheduler);
@@ -196,6 +221,12 @@ public class WbSmarthomeHandler extends BaseThingHandler
         if (id != null) {
             hub.unregister(id, this);
         }
+        DisplaySync d = display;
+        display = null;
+        if (d != null) {
+            displayEvents.unregister(d);
+            d.dispose();
+        }
         save();
         WbSmarthomeClient c = client;
         client = null;
@@ -225,6 +256,8 @@ public class WbSmarthomeHandler extends BaseThingHandler
             if (sleeping()) {
                 configureHub(c);
                 afterWake(c, true);
+            } else {
+                syncDisplay(c);
             }
             updateStatus(ThingStatus.ONLINE);
         } catch (WbSmarthomeClient.AuthException e) {
@@ -313,6 +346,7 @@ public class WbSmarthomeHandler extends BaseThingHandler
      */
     private void afterWake(WbSmarthomeClient c, boolean ownConnection)
             throws IOException, WbSmarthomeClient.RpcException, InterruptedException {
+        syncDisplay(c); // before Device.Sleep
         List<QueuedCommand> commands;
         synchronized (queued) {
             commands = new ArrayList<>(queued.values());
@@ -655,8 +689,20 @@ public class WbSmarthomeHandler extends BaseThingHandler
         applyState(entityId, channel, value);
     }
 
+    /** Layout (if changed) and all values of a display; nothing for other devices */
+    private void syncDisplay(WbSmarthomeClient c) {
+        DisplaySync d = display;
+        if (d != null) {
+            d.connected(c::call);
+        }
+    }
+
     @Override
     public void onEvent(String entityId, String event, @Nullable String value) {
+        DisplaySync d = display;
+        if (d != null) {
+            d.onEvent(entityId, event, value); // tap on a widget: command to its item
+        }
         Spec spec = specs.get(entityId);
         if (spec != null && spec.kind() == Kind.TRIGGER) {
             // events: the event type, triggers: "trigger", tags: the tag id

@@ -18,8 +18,14 @@ import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.openhab.binding.wbsmarthome.internal.display.DisplayItemEvents;
 import org.openhab.binding.wbsmarthome.internal.firmware.FirmwareServlet;
 import org.openhab.binding.wbsmarthome.internal.hub.WbSmarthomeHub;
+import org.openhab.core.events.EventPublisher;
+import org.openhab.core.items.Item;
+import org.openhab.core.items.ItemNotFoundException;
+import org.openhab.core.items.ItemRegistry;
+import org.openhab.core.items.events.ItemEventFactory;
 import org.openhab.core.net.HttpServiceUtil;
 import org.openhab.core.net.NetworkAddressService;
 import org.openhab.core.storage.Storage;
@@ -49,12 +55,20 @@ public class WbSmarthomeHandlerFactory extends BaseThingHandlerFactory {
     private final NetworkAddressService networkAddressService;
     private final Storage<String> storage;
     private final FirmwareServlet firmwareServlet;
+    private final ItemRegistry itemRegistry;
+    private final EventPublisher eventPublisher;
+    private final DisplayItemEvents displayEvents;
 
     @Activate
     public WbSmarthomeHandlerFactory(@Reference WbSmarthomeStateDescriptionProvider stateDescriptionProvider,
             @Reference WbSmarthomeHub hub, @Reference NetworkAddressService networkAddressService,
-            @Reference StorageService storageService, @Reference FirmwareServlet firmwareServlet) {
+            @Reference StorageService storageService, @Reference FirmwareServlet firmwareServlet,
+            @Reference ItemRegistry itemRegistry, @Reference EventPublisher eventPublisher,
+            @Reference DisplayItemEvents displayEvents) {
         this.firmwareServlet = firmwareServlet;
+        this.itemRegistry = itemRegistry;
+        this.eventPublisher = eventPublisher;
+        this.displayEvents = displayEvents;
         this.stateDescriptionProvider = stateDescriptionProvider;
         this.hub = hub;
         this.networkAddressService = networkAddressService;
@@ -75,6 +89,14 @@ public class WbSmarthomeHandlerFactory extends BaseThingHandlerFactory {
         return ip != null && port > 0 ? "http://" + ip + ":" + port : null;
     }
 
+    private @Nullable Item item(String name) {
+        try {
+            return itemRegistry.getItem(name);
+        } catch (ItemNotFoundException e) {
+            return null;
+        }
+    }
+
     @Override
     public boolean supportsThingType(ThingTypeUID thingTypeUID) {
         return SUPPORTED_THING_TYPES.contains(thingTypeUID);
@@ -84,7 +106,8 @@ public class WbSmarthomeHandlerFactory extends BaseThingHandlerFactory {
     protected @Nullable ThingHandler createHandler(Thing thing) {
         if (THING_TYPE_DEVICE.equals(thing.getThingTypeUID())) {
             return new WbSmarthomeHandler(thing, stateDescriptionProvider, hub, this::hubUrl, storage, firmwareServlet,
-                    this::httpBase);
+                    this::httpBase, displayEvents, this::item, (name, command) -> eventPublisher
+                            .post(ItemEventFactory.createCommandEvent(name, command, "wbsmarthome:" + thing.getUID())));
         }
         return null;
     }

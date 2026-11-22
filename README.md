@@ -56,6 +56,36 @@ else is needed. If the implicit user role is disabled, create an API token and e
 | `hubToken` | text | Created by the binding for battery devices | | no |
 | `firmwareUrl` | text | Firmware manifest (`manifest.json`, protocol section 14.2) | | no |
 | `firmwareHeader` | text | HTTP header for manifest and image, e.g. `PRIVATE-TOKEN: glpat-…` | | no |
+| `displayLayout` | text | Displays only: layout as JSON with an `item` per widget, see below | | no |
+
+## Displays (Tegulo)
+
+Devices with a display ([Tegulo](https://gitlab.whirlingbits.de/whirlingbits/tegulo-firmware), methods
+`Display.*`) show what `displayLayout` describes: pages with a grid and widgets (`clock`, `tile`, `sensor`,
+`text`, `button`), each widget with the item it shows.
+
+```json
+{"home": "home", "pages": [
+  {"id": "home", "title": "Office", "grid": {"cols": 4, "rows": 3}, "widgets": [
+    {"id": "clock", "type": "clock", "col": 0, "row": 0, "col_span": 2, "row_span": 2},
+    {"id": "desk", "type": "tile", "label": "Desk", "col": 2, "row": 0, "action": "toggle", "item": "Desk_Light"},
+    {"id": "temp", "type": "sensor", "label": "Temperature", "col": 3, "row": 0, "item": "Office_Temperature"},
+    {"id": "focus", "type": "button", "label": "Focus", "col": 2, "row": 1, "action": "press", "item": "Scene_Focus"},
+    {"id": "more", "type": "button", "label": "More", "col": 3, "row": 2, "action": "page", "target_page": "detail"}
+  ]},
+  {"id": "detail", "title": "Detail", "nav": false, "widgets": []}
+]}
+```
+
+- The device gets the layout **without** the items and keeps it across restarts; the binding sends it again only
+  when it changed. The device checks it (ids `a-z 0-9 _`, at most 23 characters; grid up to 8 × 8; at most
+  16 pages and 24 widgets per page) and the binding logs the reason when it is rejected.
+- State changes of the items are sent in batches; after every reconnect or wake-up all values are sent again.
+  Numbers keep their unit, `ON`/`OFF` tiles are highlighted.
+- A tap arrives as event of the `display_action` channel with the widget id. The binding sends only the command
+  configured for that widget: `toggle` switches a Switch/Dimmer/Color item (`ON`/`OFF`) or moves a Rollershutter
+  (`UP`/`DOWN`), `press` sends `ON` (e.g. to a Switch item that starts a scene or rule). `page` stays on the device.
+- Invalid JSON sets the thing offline (configuration error).
 
 ## Firmware Updates
 

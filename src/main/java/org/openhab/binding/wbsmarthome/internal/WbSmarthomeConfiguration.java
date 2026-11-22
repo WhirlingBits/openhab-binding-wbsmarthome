@@ -32,4 +32,6 @@ public class WbSmarthomeConfiguration {
     public String firmwareUrl = "";
     /** optional "Name: value" header for the download of manifest and image (e.g. PRIVATE-TOKEN of GitLab) */
     public String firmwareHeader = "";
+    /** Displays (Tegulo): layout as JSON with an "item" per widget, empty: none */
+    public String displayLayout = "";
 }
