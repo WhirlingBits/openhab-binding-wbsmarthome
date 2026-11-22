@@ -27,7 +27,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.zip.CRC32;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -58,14 +60,20 @@ import com.google.gson.JsonParser;
  * Displays (Tegulo): layout, values and taps between openHAB and the device.
  *
  * <p>
- * The thing parameter {@code displayLayout} is a layout of pages and widgets as the device knows it, plus an
- * {@code item} per widget. The device only gets the layout without the items; the binding sends the states of the
- * items as widget values and sends a command to the item when its widget is tapped (event entity
- * {@code display_action}, value = widget id). Nothing else can be triggered from the device.
+ * The device stores the layout, including the data source of every widget per smart home system
+ * ({@code "source": {"openhab": "Desk_Light", "homeassistant": "light.desk"}}). The binding reads it on every
+ * connect (Display.GetLayout), sends the states of the openHAB items in it and sends a command to the item when its
+ * widget is tapped (event entity {@code display_action}, value = widget id). Nothing else can be triggered from the
+ * device.
  *
  * <p>
- * Without OSGi: the handler passes the RPC call, the item lookup and the command publisher in, so it can be tested
- * on its own.
+ * The thing parameter {@code displayLayout} is only a way to edit the layout (with {@code "item"} as short form of
+ * the openHAB source): it is written to the device when it changed since it was last written, keeping the sources of
+ * other systems. Afterwards the device stays the place of the configuration, also when another system changes it.
+ *
+ * <p>
+ * Without OSGi: the handler passes the RPC call, the item lookup, the command publisher and the storage of the last
+ * written version in, so it can be tested on its own.
  *
  * @author Whirlingbits - Initial contribution
  */
@@ -73,13 +81,14 @@ import com.google.gson.JsonParser;
 public class DisplaySync {
 
     public static final String DISPLAY_ACTION_ENTITY = "display_action";
+    public static final String SOURCE_SYSTEM = "openhab";
     static final String NO_VALUE = "–";
     static final int MAX_STATE_BYTES = 63;
     static final int MAX_UNIT_BYTES = 11;
     private static final long DEBOUNCE_MS = 300;
     private static final List<String> PAGE_KEYS = List.of("id", "title", "nav", "grid");
     private static final List<String> WIDGET_KEYS = List.of("id", "type", "label", "col", "row", "col_span", "row_span",
-            "action", "target_page", "text");
+            "action", "target_page", "text", "source");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd.MM. HH:mm");
 
     /** JSON-RPC call of the device client */
@@ -93,12 +102,17 @@ public class DisplaySync {
     private final Function<String, @Nullable Item> items;
     private final BiConsumer<String, Command> sendCommand;
     private final ScheduledExecutorService scheduler;
+    private final Supplier<@Nullable String> writtenVersion;
+    private final Consumer<String> storeWrittenVersion;
 
-    private final @Nullable JsonObject layout;
-    /** widget id -> widget of the configuration (with "item") */
-    private final Map<String, JsonObject> widgets = new LinkedHashMap<>();
+    /** The parameter as layout (sources of openHAB only), null: not set */
+    private final @Nullable JsonObject edited;
+    /** The layout on the device (Display.GetLayout) */
+    private volatile @Nullable JsonObject layout;
+    /** widget id -> widget of the layout on the device */
+    private volatile Map<String, JsonObject> widgets = Map.of();
     /** item name -> ids of the widgets that show it */
-    private final Map<String, List<String>> byItem = new HashMap<>();
+    private volatile Map<String, List<String>> byItem = Map.of();
 
     private final Set<String> pending = new LinkedHashSet<>();
     private @Nullable ScheduledFuture<?> flushJob;
@@ -107,15 +121,20 @@ public class DisplaySync {
 
     /**
      * @param name for log messages (host of the device)
-     * @param configText the thing parameter displayLayout, empty: no layout (the device keeps its own)
+     * @param configText the thing parameter displayLayout, empty: the binding never writes the layout
+     * @param writtenVersion version of the parameter that was last written to the device (null: never)
+     * @param storeWrittenVersion keeps it across restarts
      * @throws IllegalArgumentException if the text is not a JSON object
      */
     public DisplaySync(String name, String configText, Function<String, @Nullable Item> items,
-            BiConsumer<String, Command> sendCommand, ScheduledExecutorService scheduler) {
+            BiConsumer<String, Command> sendCommand, ScheduledExecutorService scheduler,
+            Supplier<@Nullable String> writtenVersion, Consumer<String> storeWrittenVersion) {
         this.name = name;
         this.items = items;
         this.sendCommand = sendCommand;
         this.scheduler = scheduler;
+        this.writtenVersion = writtenVersion;
+        this.storeWrittenVersion = storeWrittenVersion;
         JsonObject parsed = null;
         if (!configText.isBlank()) {
             try {
@@ -123,26 +142,12 @@ public class DisplaySync {
                 if (!json.isJsonObject()) {
                     throw new IllegalArgumentException("displayLayout must be a JSON object");
                 }
-                parsed = json.getAsJsonObject();
+                parsed = normalize(json.getAsJsonObject());
             } catch (JsonParseException e) {
                 throw new IllegalArgumentException("displayLayout is not valid JSON: " + e.getMessage(), e);
             }
         }
-        this.layout = parsed != null ? deviceLayout(parsed) : null;
-        if (parsed != null) {
-            for (JsonObject widget : widgets(parsed)) {
-                String id = string(widget, "id");
-                if (id == null) {
-                    continue;
-                }
-                widgets.put(id, widget);
-                String item = string(widget, "item");
-                String type = string(widget, "type");
-                if (item != null && !"clock".equals(type) && !"button".equals(type)) {
-                    byItem.computeIfAbsent(item, k -> new ArrayList<>()).add(id);
-                }
-            }
-        }
+        this.edited = parsed;
     }
 
     public boolean isDisplay() {
@@ -152,6 +157,28 @@ public class DisplaySync {
     /** Items whose changes matter (for the event subscriber) */
     public Set<String> items() {
         return byItem.keySet();
+    }
+
+    private void index(@Nullable JsonObject current) {
+        Map<String, JsonObject> w = new LinkedHashMap<>();
+        Map<String, List<String>> b = new HashMap<>();
+        if (current != null) {
+            for (JsonObject widget : widgets(current)) {
+                String id = string(widget, "id");
+                if (id == null) {
+                    continue;
+                }
+                w.put(id, widget);
+                String item = source(widget, SOURCE_SYSTEM);
+                String type = string(widget, "type");
+                if (item != null && !"clock".equals(type) && !"button".equals(type)) {
+                    b.computeIfAbsent(item, k -> new ArrayList<>()).add(id);
+                }
+            }
+        }
+        layout = current;
+        widgets = w;
+        byItem = b;
     }
 
     // ------------------------------------------------------------------
@@ -175,7 +202,7 @@ public class DisplaySync {
         return result;
     }
 
-    /** The layout for the device: without the binding's own keys ("item"), with a version of the content. */
+    /** The layout for the device: only the keys it stores, with a version of the content. */
     static JsonObject deviceLayout(JsonObject config) {
         JsonObject result = new JsonObject();
         JsonArray pages = new JsonArray();
@@ -218,6 +245,66 @@ public class DisplaySync {
             }
         }
         return to;
+    }
+
+    /** {@code "item"} of a widget (short form of the parameter) becomes its openHAB source. */
+    static JsonObject normalize(JsonObject config) {
+        JsonObject result = config.deepCopy();
+        for (JsonObject widget : widgets(result)) {
+            JsonElement item = widget.remove("item");
+            if (item != null && item.isJsonPrimitive()) {
+                JsonElement source = widget.get("source");
+                JsonObject sources = source != null && source.isJsonObject() ? source.getAsJsonObject()
+                        : new JsonObject();
+                sources.add(SOURCE_SYSTEM, item);
+                widget.add("source", sources);
+            }
+        }
+        return result;
+    }
+
+    static @Nullable String source(JsonObject widget, String system) {
+        JsonElement source = widget.get("source");
+        if (source == null || !source.isJsonObject()) {
+            return null;
+        }
+        JsonElement ref = source.getAsJsonObject().get(system);
+        return ref != null && ref.isJsonPrimitive() ? ref.getAsString() : null;
+    }
+
+    /**
+     * The edited layout with the sources of the other systems taken from the layout on the device, for widgets with
+     * the same id, so Home Assistant and openHAB can share a display.
+     */
+    static JsonObject mergeSources(JsonObject edited, @Nullable JsonObject current) {
+        JsonObject result = edited.deepCopy();
+        Map<String, JsonObject> old = new HashMap<>();
+        if (current != null) {
+            for (JsonObject widget : widgets(current)) {
+                String id = string(widget, "id");
+                if (id != null) {
+                    old.put(id, widget);
+                }
+            }
+        }
+        for (JsonObject widget : widgets(result)) {
+            JsonObject previous = old.get(string(widget, "id"));
+            JsonElement previousSource = previous != null ? previous.get("source") : null;
+            if (previousSource == null || !previousSource.isJsonObject()) {
+                continue;
+            }
+            JsonObject sources = new JsonObject();
+            previousSource.getAsJsonObject().entrySet().stream().filter(e -> !SOURCE_SYSTEM.equals(e.getKey()))
+                    .forEach(e -> sources.add(e.getKey(), e.getValue()));
+            String mine = source(widget, SOURCE_SYSTEM);
+            if (mine != null) {
+                sources.addProperty(SOURCE_SYSTEM, mine);
+            }
+            if (sources.size() > 0) {
+                widget.add("source", sources);
+            }
+        }
+        return result;
     }
 
     /** CRC-32 of the content with sorted keys, without "version" (changes with the layout only) */
@@ -296,7 +383,7 @@ public class DisplaySync {
 
     private JsonObject value(String widgetId) {
         JsonObject widget = widgets.get(widgetId);
-        String itemName = widget != null ? string(widget, "item") : null;
+        String itemName = widget != null ? source(widget, SOURCE_SYSTEM) : null;
         Item item = itemName != null ? items.apply(itemName) : null;
         String[] text = format(item != null ? item.getState() : UnDefType.UNDEF);
         JsonObject value = new JsonObject();
@@ -310,15 +397,13 @@ public class DisplaySync {
     // Synchronisation
     // ------------------------------------------------------------------
     /**
-     * After every (re)connect or wake-up: layout if the device has another version, then all values. Blocks: call
-     * it from the scheduler.
+     * After every (re)connect or wake-up: read the layout from the device, write the parameter if it changed since it
+     * was last written, then send the values of the openHAB items. Blocks: call it from the scheduler.
      */
     public void connected(Rpc rpc) {
         this.rpc = rpc;
-        JsonObject info;
         try {
-            JsonElement result = rpc.call("Display.GetInfo", null);
-            info = result.isJsonObject() ? result.getAsJsonObject() : new JsonObject();
+            rpc.call("Display.GetInfo", null);
         } catch (Exception e) {
             display = false;
             if (!isMethodNotFound(e)) {
@@ -327,23 +412,31 @@ public class DisplaySync {
             return;
         }
         display = true;
-        JsonObject l = layout;
-        if (l == null) {
-            return;
-        }
         try {
-            JsonElement current = info.get("layout_version");
-            if (current == null || current.getAsLong() != l.get("version").getAsLong()) {
-                JsonObject params = new JsonObject();
-                params.add("layout", l);
-                rpc.call("Display.SetLayout", params);
-                logger.debug("{}: layout version {} sent", name, l.get("version"));
+            JsonElement result = rpc.call("Display.GetLayout", null);
+            JsonElement current = result.isJsonObject() ? result.getAsJsonObject().get("layout") : null;
+            JsonObject onDevice = current != null && current.isJsonObject() && current.getAsJsonObject().has("pages")
+                    ? current.getAsJsonObject()
+                    : null;
+            JsonObject e = edited;
+            if (e != null) {
+                String version = Long.toString(version(deviceLayout(e)));
+                if (!version.equals(writtenVersion.get())) {
+                    JsonObject stored = deviceLayout(mergeSources(e, onDevice));
+                    JsonObject params = new JsonObject();
+                    params.add("layout", stored);
+                    rpc.call("Display.SetLayout", params);
+                    storeWrittenVersion.accept(version);
+                    onDevice = stored;
+                    logger.debug("{}: displayLayout written to the device", name);
+                }
             }
+            index(onDevice);
             List<String> all = new ArrayList<>();
             byItem.values().forEach(all::addAll);
             send(rpc, all);
-        } catch (Exception e) {
-            logger.warn("{}: display not updated: {}", name, e.getMessage());
+        } catch (Exception ex) {
+            logger.warn("{}: display not updated: {}", name, ex.getMessage());
         }
     }
 
@@ -416,7 +509,7 @@ public class DisplaySync {
             return false;
         }
         JsonObject widget = widgets.get(value);
-        String itemName = widget != null ? string(widget, "item") : null;
+        String itemName = widget != null ? source(widget, SOURCE_SYSTEM) : null;
         if (widget == null || itemName == null || !event.equals(string(widget, "action"))) {
             logger.debug("{}: ignoring {} on widget {}", name, event, value);
             return false;
@@ -461,7 +554,7 @@ public class DisplaySync {
         return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
     }
 
-    /** For tests and logs */
+    /** The layout on the device, for tests and logs */
     @Nullable
     JsonObject layout() {
         return layout;

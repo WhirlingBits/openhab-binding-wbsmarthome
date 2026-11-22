@@ -43,7 +43,6 @@ import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.UnDefType;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -56,24 +55,36 @@ import com.google.gson.JsonParser;
 @NonNullByDefault
 public class DisplaySyncTest {
 
-    private static final String CONFIG = """
+    /** Stored on the device: sources of openHAB and Home Assistant side by side */
+    private static final String STORED = """
             {"home": "home", "pages": [
               {"id": "home", "title": "Office", "grid": {"cols": 4, "rows": 3}, "widgets": [
                 {"id": "clock", "type": "clock", "col": 0, "row": 0, "col_span": 2, "row_span": 2},
-                {"id": "desk", "type": "tile", "label": "Desk", "col": 2, "row": 0, "action": "toggle", "item": "Desk_Light"},
-                {"id": "temp", "type": "sensor", "label": "Temperature", "col": 3, "row": 0, "item": "Office_Temp"},
-                {"id": "focus", "type": "button", "label": "Focus", "col": 2, "row": 1, "action": "press", "item": "Scene_Focus"},
-                {"id": "blind", "type": "tile", "label": "Blind", "col": 3, "row": 1, "action": "toggle", "item": "Blind"},
-                {"id": "note", "type": "text", "col": 0, "row": 2, "col_span": 2, "item": "Note"}
+                {"id": "desk", "type": "tile", "label": "Desk", "col": 2, "row": 0, "action": "toggle",
+                 "source": {"homeassistant": "light.desk", "openhab": "Desk_Light"}},
+                {"id": "temp", "type": "sensor", "label": "Temperature", "col": 3, "row": 0, "source": {"openhab": "Office_Temp"}},
+                {"id": "focus", "type": "button", "label": "Focus", "col": 2, "row": 1, "action": "press", "source": {"openhab": "Scene_Focus"}},
+                {"id": "blind", "type": "tile", "label": "Blind", "col": 3, "row": 1, "action": "toggle", "source": {"openhab": "Blind"}},
+                {"id": "note", "type": "text", "col": 0, "row": 2, "col_span": 2, "source": {"openhab": "Note"}},
+                {"id": "ha_only", "type": "tile", "col": 2, "row": 2, "action": "toggle", "source": {"homeassistant": "switch.x"}}
               ]}
-            ]}
+            ], "version": 1}
             """;
 
-    /** Fake device: answers Display.* like the firmware and records the calls */
+    /** The thing parameter: "item" as short form of the openHAB source */
+    private static final String PARAMETER = """
+            {"pages": [{"id": "home", "title": "Edited in openHAB", "widgets": [
+              {"id": "desk", "type": "tile", "col": 0, "action": "toggle", "item": "Desk_Light"},
+              {"id": "temp", "type": "sensor", "col": 1, "item": "Office_Temp"}
+            ]}]}
+            """;
+
+    /** Fake device: stores the layout like the firmware and records the calls */
     private static class FakeDevice implements DisplaySync.Rpc {
         final List<String> methods = new ArrayList<>();
         final List<JsonObject> params = new ArrayList<>();
-        long layoutVersion;
+        @Nullable
+        JsonObject layout;
         boolean display = true;
 
         @Override
@@ -82,12 +93,17 @@ public class DisplaySyncTest {
                 throw new WbSmarthomeClient.RpcException(-32601, "method not found");
             }
             methods.add(method);
-            params.add(p != null ? p : new JsonObject());
+            JsonObject params = p != null ? p : new JsonObject();
+            this.params.add(params);
             JsonObject result = new JsonObject();
             switch (method) {
-                case "Display.GetInfo" -> result.addProperty("layout_version", layoutVersion);
-                case "Display.SetLayout" -> layoutVersion = p.getAsJsonObject("layout").get("version").getAsLong();
-                case "Display.SetValues" -> result.addProperty("applied", p.getAsJsonArray("values").size());
+                case "Display.GetInfo" -> result.addProperty("kind", "lcd");
+                case "Display.GetLayout" -> {
+                    JsonObject l = layout;
+                    result.add("layout", l != null ? l.deepCopy() : new JsonObject());
+                }
+                case "Display.SetLayout" -> layout = params.getAsJsonObject("layout").deepCopy();
+                case "Display.SetValues" -> result.addProperty("applied", params.getAsJsonArray("values").size());
                 default -> throw new WbSmarthomeClient.RpcException(-32601, "method not found");
             }
             return result;
@@ -109,11 +125,19 @@ public class DisplaySyncTest {
             }
             return new JsonObject();
         }
+
+        JsonObject widget(String id) {
+            JsonObject l = layout;
+            assertNotNull(l);
+            return DisplaySync.widgets(l).stream().filter(w -> id.equals(w.get("id").getAsString())).findFirst()
+                    .orElseThrow();
+        }
     }
 
     private final Map<String, Item> items = new HashMap<>();
     private final List<String> commands = new ArrayList<>();
     private final FakeDevice device = new FakeDevice();
+    private @Nullable String written;
     private ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private final SwitchItem desk = new SwitchItem("Desk_Light");
     private final NumberItem temp = new NumberItem("Office_Temp");
@@ -132,6 +156,7 @@ public class DisplaySyncTest {
         for (Item item : List.of(desk, temp, scene, blind, note)) {
             items.put(item.getName(), item);
         }
+        device.layout = JsonParser.parseString(STORED).getAsJsonObject();
     }
 
     @AfterEach
@@ -139,44 +164,37 @@ public class DisplaySyncTest {
         scheduler.shutdownNow();
     }
 
-    private DisplaySync sync(String config) {
-        return new DisplaySync("test", config, items::get, (name, command) -> commands.add(name + "=" + command),
-                scheduler);
+    private DisplaySync sync(String parameter) {
+        return new DisplaySync("test", parameter, items::get, (name, command) -> commands.add(name + "=" + command),
+                scheduler, () -> written, version -> written = version);
     }
 
     @Test
-    public void layoutWithoutItemsAndStableVersion() {
-        JsonObject layout = DisplaySync.deviceLayout(JsonParser.parseString(CONFIG).getAsJsonObject());
-        JsonArray widgets = layout.getAsJsonArray("pages").get(0).getAsJsonObject().getAsJsonArray("widgets");
-        assertEquals(6, widgets.size());
-        widgets.forEach(w -> assertFalse(w.getAsJsonObject().has("item"), "the device never sees the items"));
-        assertEquals("toggle", widgets.get(1).getAsJsonObject().get("action").getAsString());
+    public void layoutKeepsSourcesAndItemIsShortForm() {
+        JsonObject layout = DisplaySync
+                .deviceLayout(DisplaySync.normalize(JsonParser.parseString(PARAMETER).getAsJsonObject()));
+        JsonObject first = DisplaySync.widgets(layout).get(0);
+        assertFalse(first.has("item"));
+        assertEquals("Desk_Light", DisplaySync.source(first, "openhab"));
+        assertTrue(layout.get("version").getAsLong() > 0);
 
-        // the version follows the content, not the order of keys or the items
-        JsonObject other = JsonParser.parseString(CONFIG.replace("\"Desk_Light\"", "\"Other_Light\""))
-                .getAsJsonObject();
-        JsonElement home = other.remove("home");
-        other.add("home", home); // now after "pages"
-        assertEquals("pages", other.keySet().iterator().next());
-        assertEquals(layout.get("version").getAsLong(), DisplaySync.deviceLayout(other).get("version").getAsLong());
-        JsonObject changed = JsonParser.parseString(CONFIG.replace("\"Desk\"", "\"Lamp\"")).getAsJsonObject();
-        assertNotEquals(layout.get("version").getAsLong(),
-                DisplaySync.deviceLayout(changed).get("version").getAsLong());
+        JsonObject stored = DisplaySync.deviceLayout(JsonParser.parseString(STORED).getAsJsonObject());
+        assertEquals("light.desk", DisplaySync.source(DisplaySync.widgets(stored).get(1), "homeassistant"));
     }
 
     @Test
     public void invalidConfiguration() {
         assertThrows(IllegalArgumentException.class, () -> sync("{pages: ["));
         assertThrows(IllegalArgumentException.class, () -> sync("[1, 2]"));
-        assertNull(sync("  ").layout());
     }
 
     @Test
-    public void connectSendsLayoutOnceAndAllValues() {
-        DisplaySync sync = sync(CONFIG);
+    public void readsTheLayoutAndSendsOnlyValues() {
+        DisplaySync sync = sync("");
         sync.connected(device);
         assertTrue(sync.isDisplay());
-        assertEquals(List.of("Display.GetInfo", "Display.SetLayout", "Display.SetValues"), device.methods);
+        assertEquals(List.of("Display.GetInfo", "Display.GetLayout", "Display.SetValues"), device.methods,
+                "the configuration on the device is not touched");
 
         JsonObject values = device.lastValues();
         assertEquals("ON", values.getAsJsonObject("desk").get("state").getAsString());
@@ -184,28 +202,53 @@ public class DisplaySyncTest {
         assertEquals("0", values.getAsJsonObject("blind").get("state").getAsString());
         assertEquals("%", values.getAsJsonObject("blind").get("unit").getAsString());
         assertEquals("Fenster zu", values.getAsJsonObject("note").get("state").getAsString());
+        assertFalse(values.has("ha_only"), "Home Assistant sources are not openHAB's business");
         assertFalse(values.has("focus"), "buttons show no value");
         assertFalse(values.has("clock"));
+        assertEquals(java.util.Set.of("Desk_Light", "Office_Temp", "Blind", "Note"), sync.items());
+    }
 
-        // reconnect: same version on the device, values only
+    @Test
+    public void parameterIsWrittenOnceWithTheOtherSourcesKept() {
+        sync(PARAMETER).connected(device);
+        assertEquals(1, device.count("Display.SetLayout"));
+        assertEquals("Edited in openHAB",
+                device.layout.getAsJsonArray("pages").get(0).getAsJsonObject().get("title").getAsString());
+        JsonObject deskWidget = device.widget("desk");
+        assertEquals("Desk_Light", DisplaySync.source(deskWidget, "openhab"));
+        assertEquals("light.desk", DisplaySync.source(deskWidget, "homeassistant"), "Home Assistant's source kept");
+        assertNotNull(written);
+
+        // restart of openHAB: same parameter, nothing is written
+        sync(PARAMETER).connected(device);
+        assertEquals(1, device.count("Display.SetLayout"));
+
+        // Home Assistant changed the layout on the device: openHAB follows it instead of overwriting it
+        device.layout = JsonParser.parseString(STORED).getAsJsonObject();
+        DisplaySync sync = sync(PARAMETER);
         sync.connected(device);
         assertEquals(1, device.count("Display.SetLayout"));
-        assertEquals(2, device.count("Display.SetValues"));
+        assertTrue(device.lastValues().has("blind"));
+
+        // the parameter was edited: written again
+        sync(PARAMETER.replace("Edited in openHAB", "Edited again")).connected(device);
+        assertEquals(2, device.count("Display.SetLayout"));
     }
 
     @Test
     public void deviceWithoutDisplay() {
         device.display = false;
-        DisplaySync sync = sync(CONFIG);
+        DisplaySync sync = sync(PARAMETER);
         sync.connected(device);
         assertFalse(sync.isDisplay());
         sync.itemChanged("Desk_Light");
         assertTrue(device.methods.isEmpty());
+        assertNull(written);
     }
 
     @Test
     public void changesAreSentTogether() throws InterruptedException {
-        DisplaySync sync = sync(CONFIG);
+        DisplaySync sync = sync("");
         sync.connected(device);
         desk.setState(OnOffType.OFF);
         temp.setState(new DecimalType(22));
@@ -225,12 +268,14 @@ public class DisplaySyncTest {
 
     @Test
     public void tapsSendOnlyConfiguredCommands() {
-        DisplaySync sync = sync(CONFIG);
+        DisplaySync sync = sync("");
+        sync.connected(device);
         assertTrue(sync.onEvent("display_action", "toggle", "desk"));
         assertTrue(sync.onEvent("display_action", "press", "focus"));
         assertTrue(sync.onEvent("display_action", "toggle", "blind"));
         assertEquals(List.of("Desk_Light=OFF", "Scene_Focus=ON", "Blind=DOWN"), commands);
 
+        assertFalse(sync.onEvent("display_action", "toggle", "ha_only"), "Home Assistant's widget");
         assertFalse(sync.onEvent("display_action", "press", "desk"), "desk is a toggle");
         assertFalse(sync.onEvent("display_action", "toggle", "temp"), "sensor without action");
         assertFalse(sync.onEvent("display_action", "toggle", "unknown"));

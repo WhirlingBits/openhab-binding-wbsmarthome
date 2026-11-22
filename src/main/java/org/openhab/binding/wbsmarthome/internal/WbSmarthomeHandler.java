@@ -181,7 +181,9 @@ public class WbSmarthomeHandler extends BaseThingHandler
             return;
         }
         try {
-            display = new DisplaySync(config.host, config.displayLayout, items, sendCommand, scheduler);
+            String writtenKey = getThing().getUID() + "/displayLayoutWritten";
+            display = new DisplaySync(config.host, config.displayLayout, items, sendCommand, scheduler,
+                    () -> storage.get(writtenKey), version -> storage.put(writtenKey, version));
         } catch (IllegalArgumentException e) {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
                     "@text/offline.display-layout [\"" + e.getMessage() + "\"]");
