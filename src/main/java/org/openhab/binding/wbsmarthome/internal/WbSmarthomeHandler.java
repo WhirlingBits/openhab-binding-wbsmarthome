@@ -691,7 +691,7 @@ public class WbSmarthomeHandler extends BaseThingHandler
         applyState(entityId, channel, value);
     }
 
-    /** Layout (if changed) and all values of a display; nothing for other devices */
+    /** Layout (if changed) of a display, the device asks for the values then; nothing for other devices */
     private void syncDisplay(WbSmarthomeClient c) {
         DisplaySync d = display;
         if (d != null) {
@@ -700,11 +700,15 @@ public class WbSmarthomeHandler extends BaseThingHandler
     }
 
     @Override
-    public void onEvent(String entityId, String event, @Nullable String value) {
+    public void onNotification(String method, JsonObject params) {
         DisplaySync d = display;
         if (d != null) {
-            d.onEvent(entityId, event, value); // tap on a widget: command to its item
+            d.onNotification(method, params); // Display.Request / Display.Action
         }
+    }
+
+    @Override
+    public void onEvent(String entityId, String event, @Nullable String value) {
         Spec spec = specs.get(entityId);
         if (spec != null && spec.kind() == Kind.TRIGGER) {
             // events: the event type, triggers: "trigger", tags: the tag id

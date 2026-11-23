@@ -86,6 +86,8 @@ public class DisplaySyncTest {
         @Nullable
         JsonObject layout;
         boolean display = true;
+        /** firmware with Display.Request (GetInfo reports request_interval_s) */
+        boolean requests = false;
 
         @Override
         public JsonElement call(String method, @Nullable JsonObject p) throws Exception {
@@ -97,7 +99,12 @@ public class DisplaySyncTest {
             this.params.add(params);
             JsonObject result = new JsonObject();
             switch (method) {
-                case "Display.GetInfo" -> result.addProperty("kind", "lcd");
+                case "Display.GetInfo" -> {
+                    result.addProperty("kind", "lcd");
+                    if (requests) {
+                        result.addProperty("request_interval_s", 60);
+                    }
+                }
                 case "Display.GetLayout" -> {
                     JsonObject l = layout;
                     result.add("layout", l != null ? l.deepCopy() : new JsonObject());
@@ -235,25 +242,47 @@ public class DisplaySyncTest {
         assertEquals(2, device.count("Display.SetLayout"));
     }
 
+    private static JsonObject request(String reason, long version, String widgets, String watch) {
+        return JsonParser
+                .parseString("{\"reason\": \"" + reason + "\", \"layout_version\": " + version
+                        + ", \"page\": \"home\", \"widgets\": " + widgets + ", \"watch\": " + watch + "}")
+                .getAsJsonObject();
+    }
+
     @Test
-    public void valuesAreSentRegularly() {
+    public void valuesOnlyOnRequest() {
+        device.requests = true;
         DisplaySync sync = sync("");
         sync.connected(device);
-        assertEquals(1, device.count("Display.SetValues"));
-        sync.refreshAll(); // what the scheduled job runs every minute
-        assertEquals(2, device.count("Display.SetValues"));
-        assertEquals(java.util.Set.of("desk", "temp", "blind", "note"), device.lastValues().keySet());
+        assertEquals(List.of("Display.GetInfo", "Display.GetLayout"), device.methods, "the device asks for values");
+        assertTrue(sync.items().isEmpty());
 
-        JsonObject info = new JsonObject();
-        assertEquals(60, DisplaySync.refreshInterval(info));
-        info.addProperty("value_max_age_s", 90);
-        assertEquals(30, DisplaySync.refreshInterval(info));
-        info.addProperty("value_max_age_s", 3);
-        assertEquals(5, DisplaySync.refreshInterval(info));
+        sync.handleRequest(
+                request("connect", 1, "[\"desk\", \"temp\", \"focus\", \"ha_only\", \"clock\"]", "[\"desk\"]"));
+        assertEquals(java.util.Set.of("desk", "temp"), device.lastValues().keySet(), "only openHAB's, with a value");
+        assertEquals(java.util.Set.of("Desk_Light"), sync.items(), "changes only of the watched widgets");
+        sync.itemChanged("Office_Temp"); // not watched: nothing planned
+        sync.flush();
+        assertEquals(1, device.count("Display.SetValues"));
+
+        // a page with other widgets is shown
+        sync.handleRequest(request("page", 1, "[\"blind\", \"note\"]", "[\"blind\", \"note\"]"));
+        assertEquals(java.util.Set.of("blind", "note"), device.lastValues().keySet());
+        assertEquals(java.util.Set.of("Blind", "Note"), sync.items());
+
+        // the layout changed on the device (Home Assistant): read again before answering
+        JsonObject changed = JsonParser.parseString(
+                STORED.replace("\"version\": 1", "\"version\": 2").replace("\"Office_Temp\"}", "\"Desk_Light\"}"))
+                .getAsJsonObject();
+        device.layout = changed;
+        sync.handleRequest(request("refresh", 2, "[\"temp\"]", "[]"));
+        assertEquals(2, device.count("Display.GetLayout"));
+        assertEquals("ON", device.lastValues().getAsJsonObject("temp").get("state").getAsString());
+        assertTrue(sync.items().isEmpty());
 
         sync.dispose();
-        sync.refreshAll();
-        assertEquals(2, device.count("Display.SetValues"), "nothing after dispose");
+        sync.handleRequest(request("refresh", 2, "[\"temp\"]", "[]"));
+        assertEquals(3, device.count("Display.SetValues"), "nothing after dispose");
     }
 
     @Test
@@ -287,22 +316,156 @@ public class DisplaySyncTest {
         assertEquals("22", values.getAsJsonObject("temp").get("state").getAsString());
     }
 
+    private static JsonObject action(String widget, String action, @Nullable Double value) {
+        JsonObject params = new JsonObject();
+        params.addProperty("widget", widget);
+        params.addProperty("action", action);
+        if (value != null) {
+            params.addProperty("value", value);
+        }
+        return params;
+    }
+
     @Test
     public void tapsSendOnlyConfiguredCommands() {
         DisplaySync sync = sync("");
         sync.connected(device);
-        assertTrue(sync.onEvent("display_action", "toggle", "desk"));
-        assertTrue(sync.onEvent("display_action", "press", "focus"));
-        assertTrue(sync.onEvent("display_action", "toggle", "blind"));
+        assertTrue(sync.onAction(action("desk", "toggle", null)));
+        assertTrue(sync.onAction(action("focus", "press", null)));
+        assertTrue(sync.onAction(action("blind", "toggle", null)));
         assertEquals(List.of("Desk_Light=OFF", "Scene_Focus=ON", "Blind=DOWN"), commands);
 
-        assertFalse(sync.onEvent("display_action", "toggle", "ha_only"), "Home Assistant's widget");
-        assertFalse(sync.onEvent("display_action", "press", "desk"), "desk is a toggle");
-        assertFalse(sync.onEvent("display_action", "toggle", "temp"), "sensor without action");
-        assertFalse(sync.onEvent("display_action", "toggle", "unknown"));
-        assertFalse(sync.onEvent("display_action", "toggle", null));
-        assertFalse(sync.onEvent("remote", "toggle", "desk"), "other event entities");
+        assertFalse(sync.onAction(action("ha_only", "toggle", null)), "Home Assistant's widget");
+        assertFalse(sync.onAction(action("desk", "press", null)), "desk is a toggle");
+        assertFalse(sync.onAction(action("temp", "toggle", null)), "sensor without action");
+        assertFalse(sync.onAction(action("desk", "page", null)));
+        assertFalse(sync.onAction(action("unknown", "toggle", null)));
+        assertFalse(sync.onAction(new JsonObject()));
         assertEquals(3, commands.size());
+    }
+
+    /** Predefined widgets: one item for the widget, or one per field */
+    private static final String WIDGETS = """
+            {"pages": [{"id": "home", "widgets": [
+              {"id": "ceiling", "type": "light", "source": {"openhab": "Ceiling"}},
+              {"id": "heating", "type": "thermostat", "col": 1, "source": {"openhab": {"current": "Living_Temp", "target": "Living_Setpoint", "mode": "Living_Mode"}}},
+              {"id": "shutter", "type": "cover", "col": 2, "source": {"openhab": "Shutter"}},
+              {"id": "music", "type": "media", "col": 3, "source": {"openhab": {"state": "Player", "title": "Title"}}},
+              {"id": "car", "type": "car", "row": 1, "source": {"openhab": {"battery": "Car_Battery", "range": "Car_Range", "charging": "Car_Charging"}}},
+              {"id": "pv", "type": "energy", "col": 1, "row": 1, "source": {"openhab": {"power": "PV_Power"}}}
+            ]}], "version": 5}
+            """;
+
+    /** Items with a dimension need a unit provider (metric) */
+    private static final org.openhab.core.i18n.UnitProvider UNITS = org.mockito.Mockito
+            .mock(org.openhab.core.i18n.UnitProvider.class, inv -> {
+                Object dimension = inv.getArguments().length > 0 ? inv.getArgument(0) : null;
+                if (dimension == javax.measure.quantity.Temperature.class) {
+                    return org.openhab.core.library.unit.SIUnits.CELSIUS;
+                }
+                if (dimension == javax.measure.quantity.Power.class) {
+                    return org.openhab.core.library.unit.Units.WATT;
+                }
+                if (dimension == javax.measure.quantity.Length.class) {
+                    return org.openhab.core.library.unit.MetricPrefix.KILO(org.openhab.core.library.unit.SIUnits.METRE);
+                }
+                if (dimension == javax.measure.quantity.Dimensionless.class) {
+                    return org.openhab.core.library.unit.Units.PERCENT;
+                }
+                return org.mockito.Mockito.RETURNS_DEFAULTS.answer(inv);
+            });
+
+    @Test
+    public void predefinedWidgets() {
+        var ceiling = new org.openhab.core.library.items.DimmerItem("Ceiling");
+        ceiling.setState(new PercentType(70));
+        NumberItem livingTemp = new NumberItem("Number:Temperature", "Living_Temp", UNITS);
+        livingTemp.setState(new QuantityType<>("20.5 °C"));
+        NumberItem setpoint = new NumberItem("Number:Temperature", "Living_Setpoint", UNITS);
+        setpoint.setState(new QuantityType<>("21 °C"));
+        StringItem mode = new StringItem("Living_Mode");
+        mode.setState(new StringType("heat"));
+        RollershutterItem shutter = new RollershutterItem("Shutter");
+        shutter.setState(new PercentType(40));
+        var player = new org.openhab.core.library.items.PlayerItem("Player");
+        player.setState(org.openhab.core.library.types.PlayPauseType.PLAY);
+        StringItem title = new StringItem("Title");
+        title.setState(new StringType("Clair de Lune"));
+        NumberItem battery = new NumberItem("Number:Dimensionless", "Car_Battery", UNITS);
+        battery.setState(new QuantityType<>("78 %"));
+        NumberItem range = new NumberItem("Number:Length", "Car_Range", UNITS);
+        range.setState(new QuantityType<>("412 km"));
+        SwitchItem charging = new SwitchItem("Car_Charging");
+        charging.setState(OnOffType.ON);
+        NumberItem pv = new NumberItem("Number:Power", "PV_Power", UNITS);
+        pv.setState(new QuantityType<>("3400 W"));
+        for (Item item : List.of(ceiling, livingTemp, setpoint, mode, shutter, player, title, battery, range, charging,
+                pv)) {
+            items.put(item.getName(), item);
+        }
+        device.layout = JsonParser.parseString(WIDGETS).getAsJsonObject();
+        device.requests = true;
+        DisplaySync sync = sync("");
+        sync.connected(device);
+        sync.handleRequest(request("connect", 5, "[\"ceiling\", \"heating\", \"shutter\", \"music\", \"car\", \"pv\"]",
+                "[\"heating\"]"));
+        JsonObject v = device.lastValues();
+        assertEquals(
+                JsonParser.parseString("{\"widget\": \"ceiling\", \"state\": \"on\", \"attrs\": {\"brightness\": 70}}"),
+                v.get("ceiling"));
+        assertEquals(JsonParser.parseString("{\"widget\": \"heating\", \"state\": \"20.5\", \"unit\": \"°C\", "
+                + "\"attrs\": {\"target\": 21, \"mode\": \"heat\"}}"), v.get("heating"));
+        assertEquals(
+                JsonParser.parseString("{\"widget\": \"shutter\", \"state\": \"open\", \"attrs\": {\"position\": 60}}"),
+                v.get("shutter"), "openHAB 0 % is open, the widget shows 100 as open");
+        assertEquals(JsonParser.parseString(
+                "{\"widget\": \"music\", \"state\": \"playing\", " + "\"attrs\": {\"title\": \"Clair de Lune\"}}"),
+                v.get("music"));
+        assertEquals(JsonParser.parseString("{\"widget\": \"car\", \"state\": \"78\", "
+                + "\"attrs\": {\"range\": \"412 km\", \"charging\": true}}"), v.get("car"));
+        assertEquals(JsonParser.parseString("{\"widget\": \"pv\", \"state\": \"3400\", \"unit\": \"W\"}"), v.get("pv"));
+        assertEquals(java.util.Set.of("Living_Temp", "Living_Setpoint", "Living_Mode"), sync.items());
+
+        ceiling.setState(PercentType.ZERO);
+        sync.handleRequest(request("page", 5, "[\"ceiling\"]", "[]"));
+        assertEquals(
+                JsonParser.parseString(
+                        "{\"widget\": \"ceiling\", \"state\": \"off\", \"attrs\": {\"brightness\": null}}"),
+                device.lastValues().get("ceiling"));
+
+        // controls: commands to the item of the field
+        assertTrue(sync.onAction(action("ceiling", "set", 30.4)));
+        assertTrue(sync.onAction(action("ceiling", "toggle", null)));
+        assertTrue(sync.onAction(action("heating", "set", 21.5)));
+        assertTrue(sync.onAction(action("shutter", "down", null)));
+        assertTrue(sync.onAction(action("shutter", "stop", null)));
+        assertTrue(sync.onAction(action("music", "play_pause", null)));
+        assertTrue(sync.onAction(action("music", "next", null)));
+        assertEquals(List.of("Ceiling=30", "Ceiling=ON", "Living_Setpoint=21.5 °C", "Shutter=DOWN", "Shutter=STOP",
+                "Player=PAUSE", "Player=NEXT"), commands);
+        assertFalse(sync.onAction(action("music", "up", null)), "a player has no up");
+        assertFalse(sync.onAction(action("car", "toggle", null)), "no controls");
+        assertFalse(sync.onAction(action("heating", "set", null)), "set needs a value");
+    }
+
+    @Test
+    public void itemsShortFormPerField() {
+        JsonObject layout = DisplaySync.normalize(JsonParser.parseString("""
+                {"pages": [{"id": "home", "widgets": [{"id": "room", "type": "climate",
+                  "items": {"temperature": "T", "humidity": "H"}}]}]}
+                """).getAsJsonObject());
+        JsonObject room = DisplaySync.widgets(layout).get(0);
+        assertEquals(JsonParser.parseString("{\"openhab\": {\"temperature\": \"T\", \"humidity\": \"H\"}}"),
+                room.get("source"));
+        // merged with Home Assistant's source of the same widget
+        JsonObject current = JsonParser.parseString("""
+                {"pages": [{"id": "home", "widgets": [{"id": "room", "type": "climate",
+                  "source": {"homeassistant": "climate.room", "openhab": "Old"}}]}]}
+                """).getAsJsonObject();
+        JsonObject merged = DisplaySync.mergeSources(layout, current);
+        assertEquals(JsonParser.parseString(
+                "{\"homeassistant\": \"climate.room\", \"openhab\": {\"temperature\": \"T\", \"humidity\": \"H\"}}"),
+                DisplaySync.widgets(merged).get(0).get("source"));
     }
 
     @Test

@@ -38,10 +38,14 @@ import org.openhab.core.items.Item;
 import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.HSBType;
+import org.openhab.core.library.types.NextPreviousType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.OpenClosedType;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.PlayPauseType;
 import org.openhab.core.library.types.QuantityType;
+import org.openhab.core.library.types.StopMoveType;
+import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
@@ -52,24 +56,28 @@ import org.slf4j.LoggerFactory;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 /**
- * Displays (Tegulo): layout, values and taps between openHAB and the device.
+ * Displays (Tegulo): layout, values and controls between openHAB and the device.
  *
  * <p>
- * The device stores the layout, including the data source of every widget per smart home system
- * ({@code "source": {"openhab": "Desk_Light", "homeassistant": "light.desk"}}). The binding reads it on every
- * connect (Display.GetLayout), sends the states of the openHAB items in it and sends a command to the item when its
- * widget is tapped (event entity {@code display_action}, value = widget id). Nothing else can be triggered from the
- * device.
+ * The device stores the layout, including the data source of every widget per smart home system: one item for the
+ * whole widget ({@code "source": {"openhab": "Desk_Light"}}) or one item per field of the widget type
+ * ({@code {"openhab": {"current": "Office_Temp", "target": "Office_Setpoint"}}}, see {@link #FIELDS}). The binding
+ * reads the layout on every connect (Display.GetLayout). The device asks for values (notification Display.Request):
+ * the binding answers with the states of the openHAB items of the requested widgets and sends the changes of the
+ * {@code watch} widgets until the next request. Taps and controls arrive as Display.Action and become a command to
+ * the item of the widget; nothing else can be triggered from the device.
  *
  * <p>
- * The thing parameter {@code displayLayout} is only a way to edit the layout (with {@code "item"} as short form of
- * the openHAB source): it is written to the device when it changed since it was last written, keeping the sources of
- * other systems. Afterwards the device stays the place of the configuration, also when another system changes it.
+ * The thing parameter {@code displayLayout} is only a way to edit the layout (with {@code "item"} or
+ * {@code "items": {field: item}} as short forms of the openHAB source): it is written to the device when it changed
+ * since it was last written, keeping the sources of other systems. Afterwards the device stays the place of the
+ * configuration, also when another system changes it.
  *
  * <p>
  * Without OSGi: the handler passes the RPC call, the item lookup, the command publisher and the storage of the last
@@ -80,15 +88,36 @@ import com.google.gson.JsonParser;
 @NonNullByDefault
 public class DisplaySync {
 
-    public static final String DISPLAY_ACTION_ENTITY = "display_action";
     public static final String SOURCE_SYSTEM = "openhab";
+    public static final String NOTIFY_REQUEST = "Display.Request";
+    public static final String NOTIFY_ACTION = "Display.Action";
     static final String NO_VALUE = "–";
     static final int MAX_STATE_BYTES = 63;
     static final int MAX_UNIT_BYTES = 11;
+    static final int MAX_ATTR_BYTES = 31;
     private static final long DEBOUNCE_MS = 300;
-    /** All values every minute, at most a third of the age after which the device greys a value out */
-    static final int REFRESH_SECONDS = 60;
-    static final int VALUE_MAX_AGE_S = 180;
+
+    /** The widget catalog of the firmware: fields (the first one is the state, the others attrs) */
+    static final Map<String, List<String>> FIELDS = Map.ofEntries(Map.entry("clock", List.of()),
+            Map.entry("tile", List.of("state")), Map.entry("sensor", List.of("state")),
+            Map.entry("text", List.of("state")), Map.entry("button", List.of()),
+            Map.entry("light", List.of("state", "brightness")), Map.entry("switch", List.of("state")),
+            Map.entry("thermostat", List.of("current", "target", "mode", "action")),
+            Map.entry("climate", List.of("temperature", "humidity", "co2")),
+            Map.entry("cover", List.of("state", "position")),
+            Map.entry("weather", List.of("condition", "temperature", "humidity", "wind", "day1", "day2", "day3")),
+            Map.entry("energy", List.of("power", "today")),
+            Map.entry("media", List.of("state", "title", "artist", "volume")),
+            Map.entry("car", List.of("battery", "range", "charging", "plugged", "location")));
+    /** Controls of the predefined widgets */
+    static final Map<String, List<String>> CONTROLS = Map.of("light", List.of("toggle", "set"), "switch",
+            List.of("toggle"), "thermostat", List.of("set"), "cover", List.of("up", "stop", "down"), "media",
+            List.of("previous", "play_pause", "next"));
+    private static final Set<String> LEGACY_TYPES = Set.of("tile", "sensor", "text", "button");
+    private static final Set<String> NUMBER_FIELDS = Set.of("brightness", "current", "target", "temperature",
+            "humidity", "co2", "position", "volume", "battery", "power");
+    private static final Set<String> BOOL_FIELDS = Set.of("charging", "plugged");
+    private static final Set<String> UNIT_TEXT_FIELDS = Set.of("range", "today", "wind");
     private static final List<String> PAGE_KEYS = List.of("id", "title", "nav", "grid");
     private static final List<String> WIDGET_KEYS = List.of("id", "type", "label", "col", "row", "col_span", "row_span",
             "action", "target_page", "text", "source");
@@ -114,12 +143,11 @@ public class DisplaySync {
     private volatile @Nullable JsonObject layout;
     /** widget id -> widget of the layout on the device */
     private volatile Map<String, JsonObject> widgets = Map.of();
-    /** item name -> ids of the widgets that show it */
+    /** item name -> ids of the watched widgets that show it (Display.Request "watch") */
     private volatile Map<String, List<String>> byItem = Map.of();
 
     private final Set<String> pending = new LinkedHashSet<>();
     private @Nullable ScheduledFuture<?> flushJob;
-    private @Nullable ScheduledFuture<?> refreshJob;
     private volatile @Nullable Rpc rpc;
     private volatile boolean display;
 
@@ -158,30 +186,49 @@ public class DisplaySync {
         return display;
     }
 
-    /** Items whose changes matter (for the event subscriber) */
+    /** Items whose changes matter (for the event subscriber): those of the watched widgets */
     public Set<String> items() {
         return byItem.keySet();
     }
 
     private void index(@Nullable JsonObject current) {
         Map<String, JsonObject> w = new LinkedHashMap<>();
-        Map<String, List<String>> b = new HashMap<>();
         if (current != null) {
             for (JsonObject widget : widgets(current)) {
                 String id = string(widget, "id");
-                if (id == null) {
-                    continue;
-                }
-                w.put(id, widget);
-                String item = source(widget, SOURCE_SYSTEM);
-                String type = string(widget, "type");
-                if (item != null && !"clock".equals(type) && !"button".equals(type)) {
-                    b.computeIfAbsent(item, k -> new ArrayList<>()).add(id);
+                Refs refs = refs(widget);
+                if (id != null && (refs.main() != null || !refs.fields().isEmpty())) {
+                    w.put(id, widget);
                 }
             }
         }
         layout = current;
         widgets = w;
+    }
+
+    /** Buttons only start their item, clocks have none */
+    private boolean showsValue(String widgetId) {
+        JsonObject widget = widgets.get(widgetId);
+        String type = widget != null ? string(widget, "type") : null;
+        return widget != null && !"clock".equals(type) && !"button".equals(type) && !widget.has("text");
+    }
+
+    /** Follow the items of these widgets until the next request */
+    private void watch(List<String> widgetIds) {
+        Map<String, List<String>> b = new HashMap<>();
+        for (String id : widgetIds) {
+            JsonObject widget = widgets.get(id);
+            if (widget == null || !showsValue(id)) {
+                continue;
+            }
+            Refs refs = refs(widget);
+            Set<String> names = new LinkedHashSet<>(refs.fields().values());
+            String main = refs.main();
+            if (main != null) {
+                names.add(main);
+            }
+            names.forEach(name -> b.computeIfAbsent(name, k -> new ArrayList<>()).add(id));
+        }
         byItem = b;
     }
 
@@ -251,12 +298,19 @@ public class DisplaySync {
         return to;
     }
 
-    /** {@code "item"} of a widget (short form of the parameter) becomes its openHAB source. */
+    /**
+     * {@code "item"} (one item) or {@code "items"} (one per field) of a widget, the short forms of the parameter,
+     * become its openHAB source.
+     */
     static JsonObject normalize(JsonObject config) {
         JsonObject result = config.deepCopy();
         for (JsonObject widget : widgets(result)) {
             JsonElement item = widget.remove("item");
-            if (item != null && item.isJsonPrimitive()) {
+            JsonElement perField = widget.remove("items");
+            if (perField != null && perField.isJsonObject()) {
+                item = perField;
+            }
+            if (item != null && (item.isJsonPrimitive() || item.isJsonObject())) {
                 JsonElement source = widget.get("source");
                 JsonObject sources = source != null && source.isJsonObject() ? source.getAsJsonObject()
                         : new JsonObject();
@@ -268,12 +322,33 @@ public class DisplaySync {
     }
 
     static @Nullable String source(JsonObject widget, String system) {
-        JsonElement source = widget.get("source");
-        if (source == null || !source.isJsonObject()) {
-            return null;
-        }
-        JsonElement ref = source.getAsJsonObject().get(system);
+        JsonElement ref = sourceElement(widget, system);
         return ref != null && ref.isJsonPrimitive() ? ref.getAsString() : null;
+    }
+
+    private static @Nullable JsonElement sourceElement(JsonObject widget, String system) {
+        JsonElement source = widget.get("source");
+        return source != null && source.isJsonObject() ? source.getAsJsonObject().get(system) : null;
+    }
+
+    /** Item for the whole widget and items per field */
+    record Refs(@Nullable String main, Map<String, String> fields) {
+    }
+
+    static Refs refs(JsonObject widget) {
+        JsonElement ref = sourceElement(widget, SOURCE_SYSTEM);
+        if (ref != null && ref.isJsonPrimitive()) {
+            return new Refs(ref.getAsString(), Map.of());
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        if (ref != null && ref.isJsonObject()) {
+            ref.getAsJsonObject().entrySet().forEach(e -> {
+                if (e.getValue().isJsonPrimitive()) {
+                    fields.put(e.getKey(), e.getValue().getAsString());
+                }
+            });
+        }
+        return new Refs(null, fields);
     }
 
     /**
@@ -300,9 +375,9 @@ public class DisplaySync {
             JsonObject sources = new JsonObject();
             previousSource.getAsJsonObject().entrySet().stream().filter(e -> !SOURCE_SYSTEM.equals(e.getKey()))
                     .forEach(e -> sources.add(e.getKey(), e.getValue()));
-            String mine = source(widget, SOURCE_SYSTEM);
+            JsonElement mine = sourceElement(widget, SOURCE_SYSTEM);
             if (mine != null) {
-                sources.addProperty(SOURCE_SYSTEM, mine);
+                sources.add(SOURCE_SYSTEM, mine.deepCopy());
             }
             if (sources.size() > 0) {
                 widget.add("source", sources);
@@ -385,26 +460,147 @@ public class DisplaySync {
         return cut + "…";
     }
 
-    private JsonObject value(String widgetId) {
-        JsonObject widget = widgets.get(widgetId);
-        String itemName = widget != null ? source(widget, SOURCE_SYSTEM) : null;
-        Item item = itemName != null ? items.apply(itemName) : null;
-        String[] text = format(item != null ? item.getState() : UnDefType.UNDEF);
+    JsonObject value(String widgetId) {
+        JsonObject widget = widgets.getOrDefault(widgetId, new JsonObject());
+        String type = string(widget, "type");
+        Refs refs = refs(widget);
         JsonObject value = new JsonObject();
         value.addProperty("widget", widgetId);
-        value.addProperty("state", clip(text[0], MAX_STATE_BYTES));
-        value.addProperty("unit", clip(text[1], MAX_UNIT_BYTES));
+        if (type == null || LEGACY_TYPES.contains(type)) {
+            String main = refs.main();
+            Item item = main != null ? items.apply(main) : null;
+            String[] text = format(item != null ? item.getState() : UnDefType.UNDEF);
+            value.addProperty("state", clip(text[0], MAX_STATE_BYTES));
+            value.addProperty("unit", clip(text[1], MAX_UNIT_BYTES));
+            return value;
+        }
+        List<String> fields = FIELDS.getOrDefault(type, List.of());
+        String first = fields.isEmpty() ? "state" : fields.get(0);
+        Map<String, JsonElement> values = new LinkedHashMap<>();
+        @Nullable
+        String unit = null;
+        String main = refs.main();
+        if (main != null) {
+            State state = stateOf(main);
+            values.put(first, fieldValue(type, first, state));
+            unit = unitOf(state);
+            if ("light".equals(type)) {
+                values.put("brightness", fieldValue(type, "brightness", state));
+            } else if ("cover".equals(type)) {
+                values.put("position", fieldValue(type, "position", state));
+            }
+        }
+        for (Map.Entry<String, String> e : refs.fields().entrySet()) {
+            if (!fields.contains(e.getKey())) {
+                continue;
+            }
+            State state = stateOf(e.getValue());
+            values.put(e.getKey(), fieldValue(type, e.getKey(), state));
+            if (first.equals(e.getKey())) {
+                unit = unitOf(state);
+            }
+        }
+        JsonObject attrs = new JsonObject();
+        values.forEach((field, v) -> {
+            if (first.equals(field)) {
+                value.addProperty("state", v.isJsonNull() ? NO_VALUE : clip(v.getAsString(), MAX_STATE_BYTES));
+            } else {
+                attrs.add(field, v);
+            }
+        });
+        if (unit != null && !unit.isEmpty() && !"%".equals(unit)) {
+            value.addProperty("unit", clip(unit, MAX_UNIT_BYTES));
+        }
+        if (attrs.size() > 0) {
+            value.add("attrs", attrs);
+        }
         return value;
+    }
+
+    private State stateOf(String itemName) {
+        Item item = items.apply(itemName);
+        return item != null ? item.getState() : UnDefType.UNDEF;
+    }
+
+    private static @Nullable String unitOf(State state) {
+        return state instanceof QuantityType<?> q ? q.getUnit().toString() : null;
+    }
+
+    private static @Nullable BigDecimal number(State state) {
+        if (state instanceof QuantityType<?> q) {
+            return q.toBigDecimal();
+        }
+        if (state instanceof DecimalType d) {
+            return d.toBigDecimal();
+        }
+        return null;
+    }
+
+    private static JsonElement num(BigDecimal value) {
+        BigDecimal stripped = value.stripTrailingZeros();
+        return new com.google.gson.JsonPrimitive(stripped.scale() < 0 ? stripped.setScale(0) : stripped);
+    }
+
+    /** The value of one field of a widget from an item state */
+    static JsonElement fieldValue(String type, String field, State state) {
+        if (state instanceof UnDefType) {
+            return JsonNull.INSTANCE;
+        }
+        PercentType percent = state.as(PercentType.class);
+        if ("state".equals(field)) {
+            if ("cover".equals(type)) {
+                OpenClosedType contact = state.as(OpenClosedType.class);
+                if (percent != null && !(state instanceof OpenClosedType)) {
+                    return new com.google.gson.JsonPrimitive(percent.intValue() >= 100 ? "closed" : "open");
+                }
+                return new com.google.gson.JsonPrimitive(contact == OpenClosedType.CLOSED ? "closed" : "open");
+            }
+            if ("media".equals(type) && state instanceof PlayPauseType play) {
+                return new com.google.gson.JsonPrimitive(play == PlayPauseType.PLAY ? "playing" : "paused");
+            }
+            OnOffType onOff = state.as(OnOffType.class);
+            if (("light".equals(type) || "switch".equals(type)) && onOff != null) {
+                return new com.google.gson.JsonPrimitive(onOff == OnOffType.ON ? "on" : "off");
+            }
+        }
+        if ("position".equals(field)) {
+            if (state instanceof PercentType shutter) { // Rollershutter: 0 is open, the widget shows 100 as open
+                return num(BigDecimal.valueOf(100).subtract(shutter.toBigDecimal()));
+            }
+            BigDecimal n = number(state);
+            return n != null ? num(n) : JsonNull.INSTANCE;
+        }
+        if ("brightness".equals(field)) {
+            OnOffType onOff = state.as(OnOffType.class);
+            return percent != null && onOff == OnOffType.ON ? num(percent.toBigDecimal()) : JsonNull.INSTANCE;
+        }
+        if (BOOL_FIELDS.contains(field)) {
+            OnOffType onOff = state.as(OnOffType.class);
+            return new com.google.gson.JsonPrimitive(onOff == OnOffType.ON || state == OpenClosedType.OPEN);
+        }
+        if (NUMBER_FIELDS.contains(field)) {
+            BigDecimal n = number(state);
+            if (n != null) {
+                return num(n);
+            }
+        }
+        String[] text = format(state);
+        String result = UNIT_TEXT_FIELDS.contains(field) && !text[1].isEmpty() ? text[0] + " " + text[1] : text[0];
+        if (state instanceof StringType) {
+            result = state.toString();
+        }
+        boolean first = FIELDS.getOrDefault(type, List.of()).indexOf(field) == 0;
+        return new com.google.gson.JsonPrimitive(clip(result, first ? MAX_STATE_BYTES : MAX_ATTR_BYTES));
     }
 
     // ------------------------------------------------------------------
     // Synchronisation
     // ------------------------------------------------------------------
     /**
-     * After every (re)connect or wake-up: read the layout from the device, write the parameter if it changed since it
-     * was last written, then send the values of the openHAB items. Blocks: call it from the scheduler.
+     * After every (re)connect or wake-up: read the layout from the device and write the parameter if it changed since
+     * it was last written. The device asks for the values then (Display.Request). Blocks: call it from the scheduler.
      */
-    public void connected(Rpc rpc) {
+    public synchronized void connected(Rpc rpc) {
         this.rpc = rpc;
         JsonObject info;
         try {
@@ -419,11 +615,7 @@ public class DisplaySync {
         }
         display = true;
         try {
-            JsonElement result = rpc.call("Display.GetLayout", null);
-            JsonElement current = result.isJsonObject() ? result.getAsJsonObject().get("layout") : null;
-            JsonObject onDevice = current != null && current.isJsonObject() && current.getAsJsonObject().has("pages")
-                    ? current.getAsJsonObject()
-                    : null;
+            JsonObject onDevice = readLayout(rpc);
             JsonObject e = edited;
             if (e != null) {
                 String version = Long.toString(version(deviceLayout(e)));
@@ -438,46 +630,72 @@ public class DisplaySync {
                 }
             }
             index(onDevice);
-            refreshAll();
+            if (!info.has("request_interval_s")) {
+                // Firmware without Display.Request: send everything and follow it
+                List<String> all = new ArrayList<>(widgets.keySet());
+                answer(rpc, all, all);
+            }
         } catch (Exception ex) {
             logger.warn("{}: display not updated: {}", name, ex.getMessage());
         }
-        // All values regularly, so the device can grey out what is not renewed (value_max_age_s)
-        synchronized (pending) {
-            ScheduledFuture<?> job = refreshJob;
-            if (job != null) {
-                job.cancel(false);
-            }
-            int interval = refreshInterval(info);
-            refreshJob = scheduler.scheduleWithFixedDelay(this::refreshAll, interval, interval, TimeUnit.SECONDS);
-        }
     }
 
-    /** Seconds between two full value updates for a device with this Display.GetInfo */
-    static int refreshInterval(JsonObject info) {
-        JsonElement age = info.get("value_max_age_s");
-        int maxAge = age != null && age.isJsonPrimitive() ? age.getAsInt() : VALUE_MAX_AGE_S;
-        return Math.max(5, Math.min(REFRESH_SECONDS, maxAge / 3));
-    }
-
-    /** All values of the openHAB items of the layout (after a connect and regularly) */
-    void refreshAll() {
-        Rpc r = rpc;
-        if (r == null || !display) {
-            return;
-        }
-        List<String> all = new ArrayList<>();
-        byItem.values().forEach(all::addAll);
-        try {
-            send(r, all);
-        } catch (Exception e) {
-            logger.debug("{}: values not sent ({}), sent again on reconnect", name, e.getMessage());
-        }
+    private static @Nullable JsonObject readLayout(Rpc rpc) throws Exception {
+        JsonElement result = rpc.call("Display.GetLayout", null);
+        JsonElement current = result.isJsonObject() ? result.getAsJsonObject().get("layout") : null;
+        return current != null && current.isJsonObject() && current.getAsJsonObject().has("pages")
+                ? current.getAsJsonObject()
+                : null;
     }
 
     private static boolean isMethodNotFound(Exception e) {
         return e instanceof org.openhab.binding.wbsmarthome.internal.api.WbSmarthomeClient.RpcException rpc
                 && rpc.code == -32601;
+    }
+
+    /** Notification of the device (connection thread: the work is done by the scheduler) */
+    public void onNotification(String method, JsonObject params) {
+        if (NOTIFY_REQUEST.equals(method)) {
+            scheduler.execute(() -> handleRequest(params));
+        } else if (NOTIFY_ACTION.equals(method)) {
+            onAction(params);
+        }
+    }
+
+    /** Display.Request: values of the requested widgets, follow the watched ones */
+    synchronized void handleRequest(JsonObject params) {
+        Rpc r = rpc;
+        if (r == null || !display) {
+            return;
+        }
+        try {
+            JsonObject current = layout;
+            JsonElement version = params.get("layout_version");
+            JsonElement known = current != null ? current.get("version") : null;
+            if (current == null || version == null || known == null || version.getAsLong() != known.getAsLong()) {
+                index(readLayout(r)); // changed by another system (Home Assistant) or not read yet
+            }
+            answer(r, strings(params.get("widgets")), strings(params.get("watch")));
+        } catch (Exception e) {
+            logger.debug("{}: request not answered: {}", name, e.getMessage());
+        }
+    }
+
+    private void answer(Rpc r, List<String> requested, List<String> watched) throws Exception {
+        watch(watched);
+        send(r, requested.stream().filter(this::showsValue).toList());
+    }
+
+    private static List<String> strings(@Nullable JsonElement array) {
+        List<String> result = new ArrayList<>();
+        if (array != null && array.isJsonArray()) {
+            array.getAsJsonArray().forEach(e -> {
+                if (e.isJsonPrimitive()) {
+                    result.add(e.getAsString());
+                }
+            });
+        }
+        return result;
     }
 
     private void send(Rpc rpc, List<String> widgetIds) throws Exception {
@@ -491,7 +709,7 @@ public class DisplaySync {
         rpc.call("Display.SetValues", params);
     }
 
-    /** An item changed (event subscriber): its widgets are sent after a short pause, together with other changes. */
+    /** An item changed (event subscriber): its watched widgets are sent after a short pause, together. */
     public void itemChanged(String itemName) {
         List<String> ids = byItem.get(itemName);
         if (ids == null || !display) {
@@ -519,7 +737,7 @@ public class DisplaySync {
         try {
             send(r, ids);
         } catch (Exception e) {
-            logger.debug("{}: values not sent ({}), sent again on reconnect", name, e.getMessage());
+            logger.debug("{}: values not sent ({}), sent again on the next request", name, e.getMessage());
         }
     }
 
@@ -530,63 +748,119 @@ public class DisplaySync {
                 job.cancel(false);
             }
             flushJob = null;
-            ScheduledFuture<?> refresh = refreshJob;
-            if (refresh != null) {
-                refresh.cancel(false);
-            }
-            refreshJob = null;
             pending.clear();
         }
+        byItem = Map.of();
         rpc = null;
     }
 
     // ------------------------------------------------------------------
-    // Taps
+    // Taps and controls (Display.Action)
     // ------------------------------------------------------------------
-    /** NotifyEvent of the device. @return true if it was a tap on a configured widget */
-    public boolean onEvent(String entityId, String event, @Nullable String value) {
-        if (!DISPLAY_ACTION_ENTITY.equals(entityId) || value == null) {
+    /** Display.Action of the device. @return true if a command was sent */
+    public boolean onAction(JsonObject params) {
+        String widgetId = string(params, "widget");
+        String action = string(params, "action");
+        JsonObject widget = widgetId != null ? widgets.get(widgetId) : null;
+        if (widget == null || action == null) {
+            logger.debug("{}: ignoring {} on widget {}", name, action, widgetId);
             return false;
         }
-        JsonObject widget = widgets.get(value);
-        String itemName = widget != null ? source(widget, SOURCE_SYSTEM) : null;
-        if (widget == null || itemName == null || !event.equals(string(widget, "action"))) {
-            logger.debug("{}: ignoring {} on widget {}", name, event, value);
+        String type = string(widget, "type");
+        List<String> allowed = CONTROLS.get(type);
+        if (allowed == null) {
+            String layoutAction = string(widget, "action");
+            allowed = layoutAction != null ? List.of(layoutAction) : List.of();
+        }
+        if (!allowed.contains(action) || "page".equals(action)) {
+            logger.debug("{}: widget {} has no {}", name, widgetId, action);
             return false;
         }
-        Item item = items.apply(itemName);
-        if (item == null) {
-            logger.debug("{}: item {} of widget {} not found", name, itemName, value);
+        Refs refs = refs(widget);
+        Map<String, String> fields = refs.fields();
+        @Nullable
+        String fieldItem = switch (action) {
+            case "set" -> fields.get("light".equals(type) ? "brightness" : "target");
+            case "up", "down", "stop" -> fields.containsKey("position") ? fields.get("position") : fields.get("state");
+            default -> fields.get("state");
+        };
+        String main = refs.main();
+        String itemName = fieldItem != null ? fieldItem : main;
+        Item item = itemName != null ? items.apply(itemName) : null;
+        if (itemName == null || item == null) {
+            logger.debug("{}: no item for {} on widget {}", name, action, widgetId);
             return false;
         }
-        Command command = command(item, event);
+        JsonElement v = params.get("value");
+        BigDecimal value = v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber() ? v.getAsBigDecimal()
+                : null;
+        Command command = command(item, action, value);
         if (command == null) {
-            logger.debug("{}: item {} does not accept {}", name, itemName, event);
+            logger.debug("{}: item {} does not accept {}", name, itemName, action);
             return false;
         }
         sendCommand.accept(itemName, command);
         return true;
     }
 
-    /** The command for a tap: toggle switches the state, press sends ON. */
-    static @Nullable Command command(Item item, String event) {
+    /** The command for a tap without a value (toggle, press) */
+    static @Nullable Command command(Item item, String action) {
+        return command(item, action, null);
+    }
+
+    /** The command for an action of a widget: toggle switches the state, press sends ON, set the value, ... */
+    static @Nullable Command command(Item item, String action, @Nullable BigDecimal value) {
         List<Class<? extends Command>> accepted = item.getAcceptedCommandTypes();
         State state = item.getState();
-        if ("toggle".equals(event)) {
-            if (accepted.contains(OnOffType.class)) {
-                OnOffType current = state.as(OnOffType.class);
-                return current == OnOffType.ON ? OnOffType.OFF : OnOffType.ON;
+        switch (action) {
+            case "toggle" -> {
+                if (accepted.contains(OnOffType.class)) {
+                    OnOffType current = state.as(OnOffType.class);
+                    return current == OnOffType.ON ? OnOffType.OFF : OnOffType.ON;
+                }
+                if (accepted.contains(UpDownType.class)) {
+                    PercentType position = state.as(PercentType.class);
+                    return position != null && position.intValue() < 100 ? UpDownType.DOWN : UpDownType.UP;
+                }
+                return null;
             }
-            if (accepted.contains(UpDownType.class)) {
-                PercentType position = state.as(PercentType.class);
-                return position != null && position.intValue() < 100 ? UpDownType.DOWN : UpDownType.UP;
+            case "press" -> {
+                return accepted.contains(OnOffType.class) ? OnOffType.ON : null;
             }
-            return null;
+            case "set" -> {
+                if (value == null) {
+                    return null;
+                }
+                if (accepted.contains(PercentType.class)) {
+                    return new PercentType(value.max(BigDecimal.ZERO).min(BigDecimal.valueOf(100)).setScale(0,
+                            java.math.RoundingMode.HALF_UP));
+                }
+                if (state instanceof QuantityType<?> q && accepted.contains(QuantityType.class)) {
+                    return new QuantityType<>(value.toPlainString() + " " + q.getUnit());
+                }
+                return accepted.contains(DecimalType.class) ? new DecimalType(value) : null;
+            }
+            case "up", "down" -> {
+                return accepted.contains(UpDownType.class) ? ("up".equals(action) ? UpDownType.UP : UpDownType.DOWN)
+                        : null;
+            }
+            case "stop" -> {
+                return accepted.contains(StopMoveType.class) ? StopMoveType.STOP : null;
+            }
+            case "play_pause" -> {
+                return accepted.contains(PlayPauseType.class)
+                        ? (state == PlayPauseType.PLAY ? PlayPauseType.PAUSE : PlayPauseType.PLAY)
+                        : null;
+            }
+            case "next", "previous" -> {
+                return accepted.contains(NextPreviousType.class)
+                        ? ("next".equals(action) ? NextPreviousType.NEXT : NextPreviousType.PREVIOUS)
+                        : null;
+            }
+            default -> {
+                return null;
+            }
         }
-        if ("press".equals(event) && accepted.contains(OnOffType.class)) {
-            return OnOffType.ON;
-        }
-        return null;
     }
 
     private static @Nullable String string(JsonObject obj, String key) {

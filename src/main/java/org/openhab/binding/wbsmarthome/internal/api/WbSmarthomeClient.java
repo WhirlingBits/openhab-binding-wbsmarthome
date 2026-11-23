@@ -70,6 +70,10 @@ public class WbSmarthomeClient {
         default void onUpdate(String state, int progress, @Nullable String error) {
         }
 
+        /** Notification of the application, e.g. Display.Request (methods with a prefix, not Notify*) */
+        default void onNotification(String method, JsonObject params) {
+        }
+
         void onDisconnected(String reason);
     }
 
@@ -383,6 +387,8 @@ public class WbSmarthomeClient {
                         : 0;
                 listener.onUpdate(state, percent, string(params, "error"));
             }
+        } else if (method != null && method.indexOf('.') > 0 && !method.startsWith("Notify")) {
+            listener.onNotification(method, params);
         }
     }
 

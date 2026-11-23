@@ -56,17 +56,21 @@ else is needed. If the implicit user role is disabled, create an API token and e
 | `hubToken` | text | Created by the binding for battery devices | | no |
 | `firmwareUrl` | text | Firmware manifest (`manifest.json`, protocol section 14.2) | | no |
 | `firmwareHeader` | text | HTTP header for manifest and image, e.g. `PRIVATE-TOKEN: glpat-…` | | no |
-| `displayLayout` | text | Displays only: layout to write to the device, JSON with an `item` per widget, see below | | no |
+| `displayLayout` | text | Displays only: layout to write to the device, JSON with an `item` (or `items` per field) per widget, see below | | no |
 
 ## Displays (Tegulo)
 
 Devices with a display ([Tegulo](https://gitlab.whirlingbits.de/whirlingbits/tegulo-firmware), methods
 `Display.*`) **store their layout themselves**, with the data source of each widget per system. On every connect or
-wake-up the binding reads it and then only sends the states of the openHAB items in it and the commands of
-tapped widgets.
+wake-up the binding reads it. **The device asks for values** (after the connect, when another page is shown and
+every minute): the binding answers with the states of the openHAB items and sends the changes of the shown page
+until the next request; taps and controls of the display become commands to the items.
 
 `displayLayout` is the way to edit the layout from openHAB: pages with a grid and widgets (`clock`, `tile`,
-`sensor`, `text`, `button`), each widget with its item (`"item"`, short for `"source": {"openhab": ...}`):
+`sensor`, `text`, `button` and the predefined `light`, `switch`, `thermostat`, `climate`, `cover`, `weather`,
+`energy`, `media`, `car`), each widget with its item (`"item"`, short for `"source": {"openhab": ...}`) or one item
+per field of the type (`"items"`; fields in the
+[Display API](https://gitlab.whirlingbits.de/whirlingbits/tegulo-firmware/-/blob/main/docs/display-api.md#widgets)):
 
 ```json
 {"home": "home", "pages": [
@@ -75,6 +79,9 @@ tapped widgets.
     {"id": "desk", "type": "tile", "label": "Desk", "col": 2, "row": 0, "action": "toggle", "item": "Desk_Light"},
     {"id": "temp", "type": "sensor", "label": "Temperature", "col": 3, "row": 0, "item": "Office_Temperature"},
     {"id": "focus", "type": "button", "label": "Focus", "col": 2, "row": 1, "action": "press", "item": "Scene_Focus"},
+    {"id": "heating", "type": "thermostat", "label": "Heating", "col": 0, "row": 2,
+     "items": {"current": "Office_Temperature", "target": "Office_Setpoint", "mode": "Office_Mode"}},
+    {"id": "blind", "type": "cover", "label": "Blind", "col": 1, "row": 2, "item": "Office_Shutter"},
     {"id": "more", "type": "button", "label": "More", "col": 3, "row": 2, "action": "page", "target_page": "detail"}
   ]},
   {"id": "detail", "title": "Detail", "nav": false, "widgets": []}
@@ -86,11 +93,14 @@ tapped widgets.
   from Home Assistant) is followed, not overwritten. Empty: the binding never writes.
 - The device checks the layout (ids `a-z 0-9 _`, at most 23 characters; grid up to 8 × 8; pages and widgets per
   page as reported by the device) and the binding logs the reason when it is rejected.
-- Values: numbers keep their unit, `ON`/`OFF` tiles are highlighted. Changes are sent in batches, all values after
-  every reconnect and every minute; the device greys out values not renewed for 3 minutes.
-- Taps: `toggle` switches a Switch/Dimmer/Color item (`ON`/`OFF`) or moves a Rollershutter (`UP`/`DOWN`),
-  `press` sends `ON` (e.g. to a Switch item that starts a scene or rule). `page` stays on the device. Widgets
-  without an openHAB source are ignored.
+- Values: numbers keep their unit, `ON`/`OFF` tiles are highlighted. One item for a predefined widget gives its
+  main value (a Dimmer also the brightness, a Rollershutter also the position, 0 % = open); the others come from
+  `items` per field. The device greys out values not renewed for 3 minutes.
+- Taps and controls: `toggle` switches a Switch/Dimmer/Color item (`ON`/`OFF`) or moves a Rollershutter
+  (`UP`/`DOWN`), `press` sends `ON` (e.g. to a Switch item that starts a scene or rule), the brightness slider a
+  percent, thermostat −/+ the new target (with the unit of the item), cover buttons `UP`/`STOP`/`DOWN`, media
+  buttons `PLAY`/`PAUSE`/`NEXT`/`PREVIOUS` to the Player item. `page` stays on the device. Widgets without an
+  openHAB source and actions a widget does not have are ignored.
 - Invalid JSON sets the thing offline (configuration error).
 
 ## Firmware Updates
