@@ -56,7 +56,7 @@ else is needed. If the implicit user role is disabled, create an API token and e
 | `hubToken` | text | Created by the binding for battery devices | | no |
 | `firmwareUrl` | text | Firmware manifest (`manifest.json`, protocol section 14.2) | | no |
 | `firmwareHeader` | text | HTTP header for manifest and image, e.g. `PRIVATE-TOKEN: glpat-…` | | no |
-| `displayLayout` | text | Displays only: layout to write to the device, JSON with an `item` (or `items` per field) per widget, see below | | no |
+| `displayLayout` | text | Displays only: layout to write to the device, JSON with an `item` (or `items` per field) per widget, see below. Easier: the [layout editor](#layout-editor) | | no |
 
 ## Displays (Tegulo)
 
@@ -66,7 +66,33 @@ wake-up the binding reads it. **The device asks for values** (after the connect,
 every minute): the binding answers with the states of the openHAB items and sends the changes of the shown page
 until the next request; taps and controls of the display become commands to the items.
 
-`displayLayout` is the way to edit the layout from openHAB: pages with a grid and widgets (`clock`, `tile`,
+### Layout editor
+
+The binding brings a visual editor, the same as in the Home Assistant integration:
+**`http://<openhab>:8080/wbsmarthome/display-editor/`**. It lists the displays that are connected, shows the
+pages of one as a grid and lets you add widgets on free cells, move and resize them by dragging, set type, label,
+icon (`mdi:...`), tap action and the openHAB item(s) of each widget (with a list of the items), and add, rename or
+delete pages. **Save** stores the layout on the device:
+
+- Only administrators can use it. Sign in with your openHAB user (the login page of openHAB opens), or enter an API
+  token of an administrator (profile page of the Main UI → API tokens; kept for the tab, or in the browser if you
+  tick "remember"). The session of the Main UI is not touched.
+- The editor starts from the layout on the device and only changes the openHAB sources: the `homeassistant` sources
+  of the same widgets stay. If the layout on the device was changed in the meantime (e.g. in Home Assistant), saving
+  is refused instead of overwriting it: discard the changes to load it again.
+- Titles and labels are cut to 39 bytes, fixed texts to 63 bytes (UTF-8), as the device stores them.
+- A sleeping display must be awake to load its current layout and to save.
+- The thing parameter `displayLayout` still works, but it wins whenever *it* is changed: leave it empty when you use
+  the editor.
+
+REST API of the editor (administrators): `GET /rest/wbsmarthome/displays`,
+`GET /rest/wbsmarthome/displays/{thingUID}` (layout, its `version`, limits and widget catalog) and
+`PUT /rest/wbsmarthome/displays/{thingUID}` with `{"layout": ..., "version": n}` (409 `layout_changed` if the
+device has another version now).
+
+### Layout as thing parameter
+
+`displayLayout` is the way to edit the layout as text: pages with a grid and widgets (`clock`, `tile`,
 `sensor`, `text`, `button` and the predefined `light`, `switch`, `thermostat`, `climate`, `cover`, `weather`,
 `energy`, `media`, `car`), each widget with its item (`"item"`, short for `"source": {"openhab": ...}`) or one item
 per field of the type (`"items"`; fields in the
@@ -96,8 +122,9 @@ per field of the type (`"items"`; fields in the
 - Values: numbers keep their unit, `ON`/`OFF` tiles are highlighted. One item for a predefined widget gives its
   main value (a Dimmer also the brightness, a Color item also the colour, a Rollershutter also the position, 0 % =
   open); the others come from `items` per field. The thermostat takes `min`, `max` and `step` from the state
-  description of its `target` item and the modes from the options of its `mode` item. Icons come from the item
-  category (`light`, `temperature`, `blinds`, ... or `mdi:...`). The device greys out values not renewed for 3 minutes.
+  description of its `target` item and the modes from the options of its `mode` item. Icons come from the
+  `icon` of the widget in the layout, otherwise from the item category (`light`, `temperature`, `blinds`, ... or
+  `mdi:...`). The device greys out values not renewed for 3 minutes.
 - Taps and controls: `toggle` switches a Switch/Dimmer/Color item (`ON`/`OFF`) or moves a Rollershutter
   (`UP`/`DOWN`), `press` sends `ON` (e.g. to a Switch item that starts a scene or rule), the brightness slider a
   percent, thermostat −/+ the new target (with the unit of the item) and the chosen mode (String), the colour

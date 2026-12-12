@@ -691,6 +691,11 @@ public class WbSmarthomeHandler extends BaseThingHandler
         applyState(entityId, channel, value);
     }
 
+    /** The display part of the device (layout editor), null if the configuration is invalid */
+    public @Nullable DisplaySync getDisplaySync() {
+        return display;
+    }
+
     /** Layout (if changed) of a display, the device asks for the values then; nothing for other devices */
     private void syncDisplay(WbSmarthomeClient c) {
         DisplaySync d = display;

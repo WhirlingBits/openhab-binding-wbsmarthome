@@ -560,4 +560,102 @@ public class DisplaySyncTest {
         assertFalse(clipped.contains("�"));
         assertEquals("21.5", DisplaySync.clip("21.5", 63));
     }
+
+    // ------------------------------------------------------------------
+    // Layout editor
+    // ------------------------------------------------------------------
+    @Test
+    public void editorGetsTheLayoutOfTheDeviceAndTheCatalog() {
+        DisplaySync sync = sync("");
+        assertThrows(IllegalStateException.class, sync::editorData, "not connected yet");
+        sync.connected(device);
+        device.layout.getAsJsonArray("pages").get(0).getAsJsonObject().addProperty("title", "Changed in HA");
+        device.layout.addProperty("version", 7);
+
+        JsonObject data = sync.editorData();
+        assertEquals(7, data.get("version").getAsLong(), "read again from the device");
+        assertFalse(data.getAsJsonObject("layout").has("version"));
+        assertEquals("Changed in HA", data.getAsJsonObject("layout").getAsJsonArray("pages").get(0).getAsJsonObject()
+                .get("title").getAsString());
+        assertEquals(8, data.getAsJsonObject("info").get("max_grid").getAsInt());
+        assertEquals("lcd", data.getAsJsonObject("info").get("kind").getAsString());
+        JsonObject widgets = data.getAsJsonObject("widgets");
+        assertEquals("clock", widgets.keySet().iterator().next(), "in the order of the firmware");
+        assertEquals(DisplaySync.TYPES.size(), widgets.size());
+        assertTrue(widgets.getAsJsonObject("light").getAsJsonArray("controls").toString().contains("toggle"));
+        assertEquals(3, data.getAsJsonArray("actions").size());
+    }
+
+    @Test
+    public void editorWritesWithTheOtherSourcesAndIconsKept() throws Exception {
+        DisplaySync sync = sync("");
+        sync.connected(device);
+        JsonObject edited = sync.editorData().getAsJsonObject("layout");
+        JsonObject desk = DisplaySync.widgets(edited).get(1);
+        desk.addProperty("icon", "mdi:lamp");
+        desk.addProperty("label", "Schreibtisch");
+        desk.add("source", JsonParser.parseString("{\"openhab\": \"Desk_Light\"}"));
+
+        JsonObject stored = sync.writeEdited(edited, 1L);
+        assertEquals(stored, device.layout);
+        assertEquals(DisplaySync.version(stored), stored.get("version").getAsLong());
+        JsonObject onDevice = device.widget("desk");
+        assertEquals("mdi:lamp", onDevice.get("icon").getAsString(), "icons are part of the layout");
+        assertEquals("Schreibtisch", onDevice.get("label").getAsString());
+        assertEquals("light.desk", DisplaySync.source(onDevice, "homeassistant"), "Home Assistant source kept");
+        assertEquals("switch.x", DisplaySync.source(device.widget("ha_only"), "homeassistant"));
+
+        // the icon of the layout is not covered by the one of the item category
+        DisplaySync.widgets(edited).get(2).addProperty("icon", "mdi:thermometer-lines");
+        temp.setCategory("temperature");
+        sync.writeEdited(edited, stored.get("version").getAsLong());
+        sync.handleRequest(JsonParser.parseString("{\"widgets\": [\"temp\"], \"watch\": []}").getAsJsonObject());
+        assertFalse(device.lastValues().getAsJsonObject("temp").has("icon"));
+
+        // taps use the new layout at once
+        assertTrue(sync
+                .onAction(JsonParser.parseString("{\"widget\": \"desk\", \"action\": \"toggle\"}").getAsJsonObject()));
+    }
+
+    @Test
+    public void editorDoesNotOverwriteChangesOfOtherSystems() {
+        DisplaySync sync = sync("");
+        sync.connected(device);
+        JsonObject data = sync.editorData();
+        long version = data.get("version").getAsLong();
+        device.layout.addProperty("version", version + 1); // Home Assistant wrote in the meantime
+        long before = device.count("Display.SetLayout");
+
+        assertThrows(DisplaySync.LayoutChangedException.class,
+                () -> sync.writeEdited(data.getAsJsonObject("layout"), version));
+        assertEquals(before, device.count("Display.SetLayout"), "nothing written");
+    }
+
+    @Test
+    public void editorRejectsIncompleteLayouts() {
+        DisplaySync sync = sync("");
+        sync.connected(device);
+        assertThrows(DisplaySync.InvalidLayoutException.class,
+                () -> sync.writeEdited(JsonParser.parseString("{\"pages\": []}").getAsJsonObject(), null));
+        assertThrows(DisplaySync.InvalidLayoutException.class,
+                () -> sync.writeEdited(JsonParser
+                        .parseString("{\"pages\": [{\"id\": \"a\", \"widgets\": [{\"id\": \"x\"}, {\"id\": \"x\"}]}]}")
+                        .getAsJsonObject(), null));
+    }
+
+    @Test
+    public void textsCutToTheBytesOfTheDevice() {
+        String umlauts = "Ä".repeat(30); // 60 bytes
+        JsonObject layout = JsonParser.parseString("{\"pages\": [{\"id\": \"p\", \"title\": \"" + umlauts
+                + "\", \"widgets\": [{\"id\": \"w\", \"label\": \"" + umlauts + "\", \"text\": \"" + umlauts + umlauts
+                + "\"}]}]}").getAsJsonObject();
+        JsonObject clean = DisplaySync.editedLayout(layout);
+        JsonObject page = clean.getAsJsonArray("pages").get(0).getAsJsonObject();
+        assertEquals("Ä".repeat(19), page.get("title").getAsString(), "39 bytes: no half character");
+        JsonObject widget = DisplaySync.widgets(clean).get(0);
+        assertEquals("Ä".repeat(19), widget.get("label").getAsString());
+        assertEquals("Ä".repeat(31), widget.get("text").getAsString());
+        assertEquals("a😀", DisplaySync.clipBytes("a😀b", 5));
+        assertEquals("a", DisplaySync.clipBytes("a😀", 4));
+    }
 }

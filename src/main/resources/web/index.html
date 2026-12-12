@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>WB Smarthome – Display layout</title>
+  <style>
+    :root { --primary-color: #e64a19; --app-header-background-color: #e64a19; }
+    body { margin: 0; font-family: Roboto, system-ui, sans-serif; background: #fafafa; color: #212121; }
+    #app > .page { max-width: 720px; margin: 0 auto; padding: 24px 16px; }
+    .bar { display: flex; align-items: center; height: 56px; padding: 0 16px; gap: 8px; background: var(--primary-color); color: #fff; font-size: 20px; }
+    .bar .spacer { flex: 1; }
+    .bar button { color: #fff; border-color: rgba(255,255,255,.5); }
+    button { font: inherit; font-size: 14px; border: 1px solid rgba(0,0,0,.15); border-radius: 18px; background: none;
+      color: var(--primary-color); padding: 6px 14px; cursor: pointer; }
+    button.primary { background: var(--primary-color); color: #fff; border: none; }
+    input { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid rgba(0,0,0,.2); border-radius: 6px; }
+    .card { background: #fff; border: 1px solid rgba(0,0,0,.12); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .hint { color: #727272; font-size: 13px; }
+    .error { color: #db4437; margin: 12px 0; }
+    ul.displays { list-style: none; padding: 0; margin: 0; }
+    ul.displays li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(0,0,0,.08); }
+    ul.displays li:last-child { border-bottom: none; }
+    ul.displays .name { flex: 1; } ul.displays .uid { color: #727272; font-size: 12px; font-family: monospace; }
+    .offline { color: #db4437; font-size: 12px; }
+    form.token { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+    form.token input[type=password] { flex: 1; min-width: 220px; }
+  </style>
+  <script type="module" src="wb-display-editor.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+</body>
+</html>

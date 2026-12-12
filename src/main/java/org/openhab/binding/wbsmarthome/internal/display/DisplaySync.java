@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -98,6 +99,15 @@ public class DisplaySync {
     static final int MAX_STATE_BYTES = 63;
     static final int MAX_UNIT_BYTES = 11;
     static final int MAX_ATTR_BYTES = 47;
+    /** Page title and widget label (TG_TITLE_LEN 40 with the terminating zero), static text: bytes of UTF-8 */
+    static final int MAX_TITLE_BYTES = 39;
+    static final int MAX_TEXT_BYTES = 63;
+    /** Widget types in the order of the editor */
+    static final List<String> TYPES = List.of("clock", "tile", "sensor", "text", "button", "light", "switch",
+            "thermostat", "climate", "cover", "weather", "energy", "media", "car");
+    static final List<String> ACTIONS = List.of("toggle", "press", "page");
+    private static final List<String> INFO_KEYS = List.of("kind", "touch", "width", "height", "max_pages",
+            "max_widgets_per_page", "max_grid", "board");
     private static final long DEBOUNCE_MS = 300;
 
     /** The widget catalog of the firmware: fields (the first one is the state, the others attrs) */
@@ -142,7 +152,7 @@ public class DisplaySync {
     private static final Set<String> UNIT_TEXT_FIELDS = Set.of("range", "today", "wind");
     private static final List<String> PAGE_KEYS = List.of("id", "title", "nav", "grid");
     private static final List<String> WIDGET_KEYS = List.of("id", "type", "label", "col", "row", "col_span", "row_span",
-            "action", "target_page", "text", "source");
+            "action", "target_page", "text", "icon", "source");
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd.MM. HH:mm");
 
     /** JSON-RPC call of the device client */
@@ -172,6 +182,8 @@ public class DisplaySync {
     private @Nullable ScheduledFuture<?> flushJob;
     private volatile @Nullable Rpc rpc;
     private volatile boolean display;
+    /** Display.GetInfo of the device */
+    private volatile JsonObject info = new JsonObject();
 
     /**
      * @param name for log messages (host of the device)
@@ -434,6 +446,196 @@ public class DisplaySync {
     }
 
     // ------------------------------------------------------------------
+    // Layout editor (DisplayEditorResource)
+    // ------------------------------------------------------------------
+    /** The layout on the device changed since the editor read it (e.g. edited in Home Assistant) */
+    public static class LayoutChangedException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public LayoutChangedException() {
+            super("The layout on the device was changed in the meantime (e.g. in Home Assistant). "
+                    + "Discard your changes to load it again.");
+        }
+    }
+
+    /** A layout the editor cannot store */
+    public static class InvalidLayoutException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        public InvalidLayoutException(String message) {
+            super(message);
+        }
+    }
+
+    /** {@code text} cut to at most {@code maxBytes} bytes of UTF-8, at a character boundary (no ellipsis) */
+    static String clipBytes(String text, int maxBytes) {
+        if (text.getBytes(StandardCharsets.UTF_8).length <= maxBytes) {
+            return text;
+        }
+        StringBuilder out = new StringBuilder();
+        int bytes = 0;
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            int n = new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes + n > maxBytes) {
+                break;
+            }
+            out.appendCodePoint(cp);
+            bytes += n;
+            i += Character.charCount(cp);
+        }
+        return out.toString();
+    }
+
+    /**
+     * Short forms of the openHAB source (item, items) resolved, titles, labels and texts cut to the lengths of the
+     * device, so it does not cut them inside a character.
+     */
+    static JsonObject editedLayout(JsonObject layout) {
+        JsonObject result = normalize(layout);
+        JsonElement pages = result.get("pages");
+        if (pages != null && pages.isJsonArray()) {
+            for (JsonElement page : pages.getAsJsonArray()) {
+                if (page.isJsonObject()) {
+                    clipKey(page.getAsJsonObject(), "title", MAX_TITLE_BYTES);
+                }
+            }
+        }
+        for (JsonObject widget : widgets(result)) {
+            clipKey(widget, "label", MAX_TITLE_BYTES);
+            clipKey(widget, "text", MAX_TEXT_BYTES);
+        }
+        return result;
+    }
+
+    private static void clipKey(JsonObject obj, String key, int maxBytes) {
+        JsonElement value = obj.get(key);
+        if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            obj.addProperty(key, clipBytes(value.getAsString(), maxBytes));
+        }
+    }
+
+    private static void check(JsonObject layout) throws InvalidLayoutException {
+        JsonElement pages = layout.get("pages");
+        if (pages == null || !pages.isJsonArray() || pages.getAsJsonArray().isEmpty()) {
+            throw new InvalidLayoutException("The layout needs at least one page");
+        }
+        Set<String> ids = new HashSet<>();
+        for (JsonObject widget : widgets(layout)) {
+            String id = string(widget, "id");
+            if (id == null || id.isEmpty()) {
+                throw new InvalidLayoutException("A widget has no id");
+            }
+            if (!ids.add(id)) {
+                throw new InvalidLayoutException("Widget id " + id + " is used twice");
+            }
+        }
+    }
+
+    /**
+     * For the editor: info, layout (read again from the device if it is connected) and the widget catalog.
+     *
+     * @throws IllegalStateException if the device was never connected as a display
+     */
+    public synchronized JsonObject editorData() {
+        Rpc r = rpc;
+        if (!display || r == null && layout == null) {
+            throw new IllegalStateException("Not a display, or not connected yet");
+        }
+        if (r != null) {
+            try {
+                index(readLayout(r)); // start from what the device has now
+            } catch (Exception e) {
+                logger.debug("{}: layout not read again ({}), the last known one", name, e.getMessage());
+            }
+        }
+        JsonObject result = new JsonObject();
+        JsonObject current = layout;
+        JsonObject withoutVersion = current != null ? current.deepCopy() : new JsonObject();
+        withoutVersion.remove("version");
+        result.add("layout", withoutVersion);
+        result.addProperty("version", layoutVersion(current));
+        JsonObject i = info;
+        JsonObject limits = new JsonObject();
+        for (String key : INFO_KEYS) {
+            JsonElement value = i.get(key);
+            if (value != null && !value.isJsonNull()) {
+                limits.add(key, value.deepCopy());
+            }
+        }
+        if (!limits.has("max_grid")) {
+            limits.addProperty("max_grid", 8);
+        }
+        result.add("info", limits);
+        JsonElement catalog = i.get("widgets");
+        if (catalog == null || !catalog.isJsonObject()) {
+            JsonObject types = new JsonObject();
+            for (String type : TYPES) {
+                JsonObject t = new JsonObject();
+                JsonArray fields = new JsonArray();
+                FIELDS.getOrDefault(type, List.of()).forEach(fields::add);
+                JsonArray controls = new JsonArray();
+                CONTROLS.getOrDefault(type, List.of()).forEach(controls::add);
+                t.add("fields", fields);
+                t.add("controls", controls);
+                types.add(type, t);
+            }
+            catalog = types;
+        }
+        result.add("widgets", catalog.deepCopy());
+        JsonElement actions = i.get("actions");
+        if (actions == null || !actions.isJsonArray()) {
+            JsonArray a = new JsonArray();
+            ACTIONS.forEach(a::add);
+            actions = a;
+        }
+        result.add("actions", actions.deepCopy());
+        return result;
+    }
+
+    private static long layoutVersion(@Nullable JsonObject layout) {
+        JsonElement version = layout != null ? layout.get("version") : null;
+        return version != null && version.isJsonPrimitive() && version.getAsJsonPrimitive().isNumber()
+                ? version.getAsLong()
+                : 0;
+    }
+
+    /**
+     * Store a layout of the editor on the device, with the sources of the other systems kept.
+     *
+     * @param baseVersion version of the layout the edit started from: if the device has another one now, nothing is
+     *            written (changes of Home Assistant made in the meantime stay); null: no check
+     * @return the stored layout (with version)
+     * @throws LayoutChangedException the device has another layout now
+     * @throws InvalidLayoutException the layout is not complete
+     * @throws IllegalStateException the device is not connected
+     * @throws Exception the device rejected the layout or did not answer
+     */
+    public synchronized JsonObject writeEdited(JsonObject edited, @Nullable Long baseVersion) throws Exception {
+        Rpc r = rpc;
+        if (!display || r == null) {
+            throw new IllegalStateException("The display is not connected");
+        }
+        JsonObject clean = editedLayout(edited);
+        check(clean);
+        JsonObject current = layout;
+        if (baseVersion != null) {
+            current = readLayout(r);
+            index(current);
+            if (layoutVersion(current) != baseVersion) {
+                throw new LayoutChangedException();
+            }
+        }
+        JsonObject stored = deviceLayout(mergeSources(clean, current));
+        JsonObject params = new JsonObject();
+        params.add("layout", stored);
+        r.call("Display.SetLayout", params);
+        index(stored);
+        logger.debug("{}: layout of the editor written to the device", name);
+        return stored;
+    }
+
+    // ------------------------------------------------------------------
     // Values
     // ------------------------------------------------------------------
     /** Text and unit of a widget value for an item state */
@@ -494,7 +696,7 @@ public class DisplaySync {
             String[] text = format(item != null ? item.getState() : UnDefType.UNDEF);
             value.addProperty("state", clip(text[0], MAX_STATE_BYTES));
             value.addProperty("unit", clip(text[1], MAX_UNIT_BYTES));
-            String icon = icon(item);
+            String icon = widget.has("icon") ? null : icon(item); // the device prefers the value's icon
             if (icon != null) {
                 value.addProperty("icon", icon);
             }
@@ -534,7 +736,8 @@ public class DisplaySync {
             }
         }
         String mainItem = main != null ? main : refs.fields().get(first);
-        String icon = icon(mainItem != null ? items.apply(mainItem) : null);
+        // the icon of the layout (editor) wins: the device would prefer the one of the value
+        String icon = widget.has("icon") ? null : icon(mainItem != null ? items.apply(mainItem) : null);
         if (icon != null) {
             value.addProperty("icon", icon);
         }
@@ -695,6 +898,7 @@ public class DisplaySync {
             return;
         }
         display = true;
+        this.info = info;
         try {
             JsonObject onDevice = readLayout(rpc);
             JsonObject e = edited;

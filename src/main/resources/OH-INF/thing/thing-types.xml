@@ -64,7 +64,8 @@
 					("item").
 					openHAB sends the layout and the item states to the display and sends a command to the item
 					when its widget is
-					tapped. Empty: the display keeps its layout. See the README for the format.</description>
+					tapped. Empty: the display keeps its layout. See the README for the format. Easier: the visual layout editor at
+					http://&lt;openhab&gt;:8080/wbsmarthome/display-editor/ (leave this parameter empty then).</description>
 				<advanced>true</advanced>
 			</parameter>
 		</config-description>
