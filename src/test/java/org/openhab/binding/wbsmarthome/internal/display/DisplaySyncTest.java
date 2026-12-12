@@ -317,11 +317,18 @@ public class DisplaySyncTest {
     }
 
     private static JsonObject action(String widget, String action, @Nullable Double value) {
+        return action(widget, action, value, null);
+    }
+
+    private static JsonObject action(String widget, String action, @Nullable Double value, @Nullable String option) {
         JsonObject params = new JsonObject();
         params.addProperty("widget", widget);
         params.addProperty("action", action);
         if (value != null) {
             params.addProperty("value", value);
+        }
+        if (option != null) {
+            params.addProperty("option", option);
         }
         return params;
     }
@@ -446,6 +453,64 @@ public class DisplaySyncTest {
         assertFalse(sync.onAction(action("music", "up", null)), "a player has no up");
         assertFalse(sync.onAction(action("car", "toggle", null)), "no controls");
         assertFalse(sync.onAction(action("heating", "set", null)), "set needs a value");
+    }
+
+    @Test
+    public void limitsModesColoursIconsAndTheirCommands() {
+        var light = new org.openhab.core.library.items.ColorItem("Lamp");
+        light.setState(new HSBType("35,100,80"));
+        light.setCategory("lightbulb");
+        NumberItem setpoint = new NumberItem("Number:Temperature", "Setpoint", UNITS);
+        setpoint.setState(new QuantityType<>("21 °C"));
+        setpoint.setStateDescriptionService((name, locale) -> org.openhab.core.types.StateDescriptionFragmentBuilder
+                .create().withMinimum(new java.math.BigDecimal(7)).withMaximum(new java.math.BigDecimal(30))
+                .withStep(new java.math.BigDecimal("0.5")).build().toStateDescription());
+        StringItem mode = new StringItem("Mode");
+        mode.setState(new StringType("heat"));
+        mode.setStateDescriptionService(
+                (name, locale) -> org.openhab.core.types.StateDescriptionFragmentBuilder.create()
+                        .withOptions(List.of(new org.openhab.core.types.StateOption("off", "Aus"),
+                                new org.openhab.core.types.StateOption("heat", "Heizen")))
+                        .build().toStateDescription());
+        RollershutterItem shutter = new RollershutterItem("Shutter2");
+        shutter.setState(new PercentType(40));
+        var volume = new org.openhab.core.library.items.DimmerItem("Volume");
+        volume.setState(new PercentType(30));
+        for (Item item : List.of(light, setpoint, mode, shutter, volume)) {
+            items.put(item.getName(), item);
+        }
+        device.layout = JsonParser
+                .parseString(
+                        """
+                                {"pages": [{"id": "home", "widgets": [
+                                  {"id": "lamp", "type": "light", "source": {"openhab": "Lamp"}},
+                                  {"id": "heat", "type": "thermostat", "col": 1, "source": {"openhab": {"target": "Setpoint", "mode": "Mode"}}},
+                                  {"id": "shutter", "type": "cover", "col": 2, "source": {"openhab": "Shutter2"}},
+                                  {"id": "radio", "type": "media", "col": 3, "source": {"openhab": {"volume": "Volume"}}}
+                                ]}], "version": 9}
+                                """)
+                .getAsJsonObject();
+        device.requests = true;
+        DisplaySync sync = sync("");
+        sync.connected(device);
+        sync.handleRequest(request("connect", 9, "[\"lamp\", \"heat\"]", "[]"));
+        JsonObject lamp = device.lastValues().getAsJsonObject("lamp");
+        assertEquals("on", lamp.get("state").getAsString());
+        assertEquals(80, lamp.getAsJsonObject("attrs").get("brightness").getAsInt());
+        assertEquals("#ff9500", lamp.getAsJsonObject("attrs").get("color").getAsString(), "colour at full brightness");
+        assertEquals("mdi:lightbulb", lamp.get("icon").getAsString(), "icon of the category");
+        JsonObject heat = device.lastValues().getAsJsonObject("heat").getAsJsonObject("attrs");
+        assertEquals(JsonParser.parseString(
+                "{\"target\": 21, \"min\": 7, \"max\": 30, \"step\": 0.5, \"mode\": \"heat\", \"modes\": \"off,heat\"}"),
+                heat);
+
+        assertTrue(sync.onAction(action("heat", "mode", null, "off")));
+        assertTrue(sync.onAction(action("lamp", "color", null, "#ff0000")));
+        assertTrue(sync.onAction(action("shutter", "set", 25.0, null)));
+        assertTrue(sync.onAction(action("radio", "set", 80.0, null)));
+        assertEquals(List.of("Mode=off", "Lamp=0.000,100,100", "Shutter2=75", "Volume=80"), commands,
+                "a position of 25 % open is 75 % on a Rollershutter");
+        assertFalse(sync.onAction(action("lamp", "color", null, "red")), "colours as #rrggbb");
     }
 
     @Test

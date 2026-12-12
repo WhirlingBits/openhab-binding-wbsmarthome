@@ -49,7 +49,10 @@ import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.State;
+import org.openhab.core.types.StateDescription;
+import org.openhab.core.types.StateOption;
 import org.openhab.core.types.UnDefType;
+import org.openhab.core.util.ColorUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -94,15 +97,15 @@ public class DisplaySync {
     static final String NO_VALUE = "–";
     static final int MAX_STATE_BYTES = 63;
     static final int MAX_UNIT_BYTES = 11;
-    static final int MAX_ATTR_BYTES = 31;
+    static final int MAX_ATTR_BYTES = 47;
     private static final long DEBOUNCE_MS = 300;
 
     /** The widget catalog of the firmware: fields (the first one is the state, the others attrs) */
     static final Map<String, List<String>> FIELDS = Map.ofEntries(Map.entry("clock", List.of()),
             Map.entry("tile", List.of("state")), Map.entry("sensor", List.of("state")),
             Map.entry("text", List.of("state")), Map.entry("button", List.of()),
-            Map.entry("light", List.of("state", "brightness")), Map.entry("switch", List.of("state")),
-            Map.entry("thermostat", List.of("current", "target", "mode", "action")),
+            Map.entry("light", List.of("state", "brightness", "color")), Map.entry("switch", List.of("state")),
+            Map.entry("thermostat", List.of("current", "target", "mode", "action", "min", "max", "step", "modes")),
             Map.entry("climate", List.of("temperature", "humidity", "co2")),
             Map.entry("cover", List.of("state", "position")),
             Map.entry("weather", List.of("condition", "temperature", "humidity", "wind", "day1", "day2", "day3")),
@@ -110,9 +113,28 @@ public class DisplaySync {
             Map.entry("media", List.of("state", "title", "artist", "volume")),
             Map.entry("car", List.of("battery", "range", "charging", "plugged", "location")));
     /** Controls of the predefined widgets */
-    static final Map<String, List<String>> CONTROLS = Map.of("light", List.of("toggle", "set"), "switch",
-            List.of("toggle"), "thermostat", List.of("set"), "cover", List.of("up", "stop", "down"), "media",
-            List.of("previous", "play_pause", "next"));
+    static final Map<String, List<String>> CONTROLS = Map.of("light", List.of("toggle", "set", "color"), "switch",
+            List.of("toggle"), "thermostat", List.of("set", "mode"), "cover", List.of("up", "stop", "down", "set"),
+            "media", List.of("previous", "play_pause", "next", "set"));
+    /** Icons for item categories (the device shows the Material Design Icons of its font) */
+    static final Map<String, String> CATEGORY_ICONS = Map.ofEntries(Map.entry("light", "mdi:lightbulb"),
+            Map.entry("lightbulb", "mdi:lightbulb"), Map.entry("slider", "mdi:lightbulb"),
+            Map.entry("temperature", "mdi:thermometer"), Map.entry("humidity", "mdi:water-percent"),
+            Map.entry("energy", "mdi:lightning-bolt"), Map.entry("energy_power", "mdi:flash"),
+            Map.entry("solarplant", "mdi:solar-power"), Map.entry("blinds", "mdi:blinds"),
+            Map.entry("rollershutter", "mdi:window-shutter"), Map.entry("door", "mdi:door"),
+            Map.entry("frontdoor", "mdi:door"), Map.entry("window", "mdi:window-open"),
+            Map.entry("garagedoor", "mdi:garage"), Map.entry("switch", "mdi:toggle-switch"),
+            Map.entry("poweroutlet", "mdi:power-socket-de"), Map.entry("heating", "mdi:radiator"),
+            Map.entry("radiator", "mdi:radiator"), Map.entry("climate", "mdi:thermostat"), Map.entry("fan", "mdi:fan"),
+            Map.entry("music", "mdi:music"), Map.entry("mediacontrol", "mdi:music"),
+            Map.entry("soundvolume", "mdi:speaker"), Map.entry("television", "mdi:television"),
+            Map.entry("car", "mdi:car"), Map.entry("battery", "mdi:battery"), Map.entry("lock", "mdi:lock"),
+            Map.entry("motion", "mdi:motion-sensor"), Map.entry("smoke", "mdi:smoke-detector"),
+            Map.entry("water", "mdi:water"), Map.entry("sun", "mdi:weather-sunny"), Map.entry("garden", "mdi:flower"),
+            Map.entry("washingmachine", "mdi:washing-machine"), Map.entry("cistern", "mdi:water-boiler"),
+            Map.entry("camera", "mdi:cctv"), Map.entry("alarm", "mdi:alarm-light"),
+            Map.entry("time", "mdi:clock-outline"));
     private static final Set<String> LEGACY_TYPES = Set.of("tile", "sensor", "text", "button");
     private static final Set<String> NUMBER_FIELDS = Set.of("brightness", "current", "target", "temperature",
             "humidity", "co2", "position", "volume", "battery", "power");
@@ -472,6 +494,10 @@ public class DisplaySync {
             String[] text = format(item != null ? item.getState() : UnDefType.UNDEF);
             value.addProperty("state", clip(text[0], MAX_STATE_BYTES));
             value.addProperty("unit", clip(text[1], MAX_UNIT_BYTES));
+            String icon = icon(item);
+            if (icon != null) {
+                value.addProperty("icon", icon);
+            }
             return value;
         }
         List<String> fields = FIELDS.getOrDefault(type, List.of());
@@ -486,6 +512,9 @@ public class DisplaySync {
             unit = unitOf(state);
             if ("light".equals(type)) {
                 values.put("brightness", fieldValue(type, "brightness", state));
+                if (state instanceof HSBType) {
+                    values.put("color", fieldValue(type, "color", state));
+                }
             } else if ("cover".equals(type)) {
                 values.put("position", fieldValue(type, "position", state));
             }
@@ -499,6 +528,15 @@ public class DisplaySync {
             if (first.equals(e.getKey())) {
                 unit = unitOf(state);
             }
+            Item item = items.apply(e.getValue());
+            if ("thermostat".equals(type) && item != null) {
+                limits(item, e.getKey(), values);
+            }
+        }
+        String mainItem = main != null ? main : refs.fields().get(first);
+        String icon = icon(mainItem != null ? items.apply(mainItem) : null);
+        if (icon != null) {
+            value.addProperty("icon", icon);
         }
         JsonObject attrs = new JsonObject();
         values.forEach((field, v) -> {
@@ -515,6 +553,41 @@ public class DisplaySync {
             value.add("attrs", attrs);
         }
         return value;
+    }
+
+    /** Limits of a setpoint (state description) and the modes of a mode item (its options) */
+    private static void limits(Item item, String field, Map<String, JsonElement> values) {
+        StateDescription description = item.getStateDescription();
+        if (description == null) {
+            return;
+        }
+        if ("target".equals(field)) {
+            BigDecimal min = description.getMinimum();
+            BigDecimal max = description.getMaximum();
+            BigDecimal step = description.getStep();
+            if (min != null) {
+                values.putIfAbsent("min", num(min));
+            }
+            if (max != null) {
+                values.putIfAbsent("max", num(max));
+            }
+            if (step != null) {
+                values.putIfAbsent("step", num(step));
+            }
+        } else if ("mode".equals(field) && !description.getOptions().isEmpty()) {
+            String modes = String.join(",", description.getOptions().stream().map(StateOption::getValue).toList());
+            values.putIfAbsent("modes", new com.google.gson.JsonPrimitive(clip(modes, MAX_ATTR_BYTES)));
+        }
+    }
+
+    /** mdi icon for the category of an item, or null */
+    static @Nullable String icon(@Nullable Item item) {
+        String category = item != null ? item.getCategory() : null;
+        if (category == null) {
+            return null;
+        }
+        String c = category.toLowerCase(java.util.Locale.ROOT);
+        return c.startsWith("mdi:") ? c : CATEGORY_ICONS.get(c.replaceFirst("^oh:(classic:)?", ""));
     }
 
     private State stateOf(String itemName) {
@@ -569,6 +642,14 @@ public class DisplaySync {
             }
             BigDecimal n = number(state);
             return n != null ? num(n) : JsonNull.INSTANCE;
+        }
+        if ("color".equals(field)) {
+            HSBType hsb = state instanceof HSBType h ? h : null;
+            if (hsb == null) {
+                return JsonNull.INSTANCE;
+            }
+            int[] rgb = ColorUtil.hsbToRgb(new HSBType(hsb.getHue(), hsb.getSaturation(), PercentType.HUNDRED));
+            return new com.google.gson.JsonPrimitive(String.format("#%02x%02x%02x", rgb[0], rgb[1], rgb[2]));
         }
         if ("brightness".equals(field)) {
             OnOffType onOff = state.as(OnOffType.class);
@@ -780,8 +861,15 @@ public class DisplaySync {
         Map<String, String> fields = refs.fields();
         @Nullable
         String fieldItem = switch (action) {
-            case "set" -> fields.get("light".equals(type) ? "brightness" : "target");
+            case "set" -> fields.get(switch (type != null ? type : "") {
+                case "light" -> "brightness";
+                case "cover" -> "position";
+                case "media" -> "volume";
+                default -> "target";
+            });
             case "up", "down", "stop" -> fields.containsKey("position") ? fields.get("position") : fields.get("state");
+            case "mode" -> fields.get("mode");
+            case "color" -> fields.get("color");
             default -> fields.get("state");
         };
         String main = refs.main();
@@ -794,7 +882,11 @@ public class DisplaySync {
         JsonElement v = params.get("value");
         BigDecimal value = v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isNumber() ? v.getAsBigDecimal()
                 : null;
-        Command command = command(item, action, value);
+        if ("cover".equals(type) && value != null && item.getState() instanceof PercentType
+                && item.getAcceptedCommandTypes().contains(UpDownType.class)) {
+            value = BigDecimal.valueOf(100).subtract(value); // Rollershutter: 0 % is open, the widget: 100
+        }
+        Command command = command(item, action, value, string(params, "option"));
         if (command == null) {
             logger.debug("{}: item {} does not accept {}", name, itemName, action);
             return false;
@@ -805,11 +897,15 @@ public class DisplaySync {
 
     /** The command for a tap without a value (toggle, press) */
     static @Nullable Command command(Item item, String action) {
-        return command(item, action, null);
+        return command(item, action, null, null);
+    }
+
+    static @Nullable Command command(Item item, String action, @Nullable BigDecimal value) {
+        return command(item, action, value, null);
     }
 
     /** The command for an action of a widget: toggle switches the state, press sends ON, set the value, ... */
-    static @Nullable Command command(Item item, String action, @Nullable BigDecimal value) {
+    static @Nullable Command command(Item item, String action, @Nullable BigDecimal value, @Nullable String option) {
         List<Class<? extends Command>> accepted = item.getAcceptedCommandTypes();
         State state = item.getState();
         switch (action) {
@@ -851,6 +947,18 @@ public class DisplaySync {
                 return accepted.contains(PlayPauseType.class)
                         ? (state == PlayPauseType.PLAY ? PlayPauseType.PAUSE : PlayPauseType.PLAY)
                         : null;
+            }
+            case "mode" -> {
+                return option != null && !option.isEmpty() && accepted.contains(StringType.class)
+                        ? new StringType(option)
+                        : null;
+            }
+            case "color" -> {
+                if (option == null || !option.matches("#[0-9a-fA-F]{6}") || !accepted.contains(HSBType.class)) {
+                    return null;
+                }
+                int rgb = Integer.parseInt(option.substring(1), 16);
+                return ColorUtil.rgbToHsb(new int[] { rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF });
             }
             case "next", "previous" -> {
                 return accepted.contains(NextPreviousType.class)

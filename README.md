@@ -94,12 +94,16 @@ per field of the type (`"items"`; fields in the
 - The device checks the layout (ids `a-z 0-9 _`, at most 23 characters; grid up to 8 × 8; pages and widgets per
   page as reported by the device) and the binding logs the reason when it is rejected.
 - Values: numbers keep their unit, `ON`/`OFF` tiles are highlighted. One item for a predefined widget gives its
-  main value (a Dimmer also the brightness, a Rollershutter also the position, 0 % = open); the others come from
-  `items` per field. The device greys out values not renewed for 3 minutes.
+  main value (a Dimmer also the brightness, a Color item also the colour, a Rollershutter also the position, 0 % =
+  open); the others come from `items` per field. The thermostat takes `min`, `max` and `step` from the state
+  description of its `target` item and the modes from the options of its `mode` item. Icons come from the item
+  category (`light`, `temperature`, `blinds`, ... or `mdi:...`). The device greys out values not renewed for 3 minutes.
 - Taps and controls: `toggle` switches a Switch/Dimmer/Color item (`ON`/`OFF`) or moves a Rollershutter
   (`UP`/`DOWN`), `press` sends `ON` (e.g. to a Switch item that starts a scene or rule), the brightness slider a
-  percent, thermostat −/+ the new target (with the unit of the item), cover buttons `UP`/`STOP`/`DOWN`, media
-  buttons `PLAY`/`PAUSE`/`NEXT`/`PREVIOUS` to the Player item. `page` stays on the device. Widgets without an
+  percent, thermostat −/+ the new target (with the unit of the item) and the chosen mode (String), the colour
+  choice an HSB colour, cover buttons `UP`/`STOP`/`DOWN` and the position slider a percent (inverted for a
+  Rollershutter), media buttons `PLAY`/`PAUSE`/`NEXT`/`PREVIOUS` to the Player item and the volume slider a
+  percent. `page` stays on the device. Widgets without an
   openHAB source and actions a widget does not have are ignored.
 - Invalid JSON sets the thing offline (configuration error).
 
